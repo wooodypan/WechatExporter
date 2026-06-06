@@ -7,6 +7,7 @@
 //
 
 #include "RawMessage.h"
+#include <cassert>
 #ifdef _WIN32
 #include <atlstr.h>
 #endif
@@ -15,7 +16,7 @@ bool convertUnknownField(const UnknownField &uf, std::string& value)
 {
     if (uf.type() == UnknownField::TYPE_LENGTH_DELIMITED)
     {
-        value.assign(uf.length_delimited().c_str(), uf.GetLengthDelimitedSize());
+        value.assign(uf.length_delimited().data(), uf.length_delimited().size());
         return true;
     }
     else if (uf.type() == UnknownField::TYPE_VARINT)
@@ -60,7 +61,9 @@ bool convertUnknownField(const UnknownField &uf, int& value)
 
 std::string RawMessage::toUtf8String(const std::string& str)
 {
-    return UnescapeCEscapeString(str);
+    std::string result;
+    absl::CUnescape(str, &result);
+    return result;
 }
 
 RawMessage::RawMessage() : m_pool(NULL), m_factory(NULL), m_message(NULL)
@@ -99,7 +102,7 @@ bool RawMessage::merge(const char *data, int length)
     FileDescriptorProto file;
     file.set_name("empty_message.proto");
     file.add_message_type()->set_name("EmptyMessage");
-    GOOGLE_CHECK(m_pool->BuildFile(file) != NULL);
+    assert(m_pool->BuildFile(file) != NULL);
 
     const Descriptor *descriptor = m_pool->FindMessageTypeByName("EmptyMessage");
     if (NULL == descriptor)

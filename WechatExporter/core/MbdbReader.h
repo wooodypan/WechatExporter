@@ -41,7 +41,7 @@ class MbdbReader {
     std::vector<char> m_buffer;
     
 #ifndef NDEBUG
-    std::ifstream::streampos m_pos;
+    std::streampos m_pos;
 #endif
 public:
     

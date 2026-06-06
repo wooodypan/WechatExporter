@@ -12,6 +12,8 @@
 #define PROCESSOR "PPC"
 #elif defined(__i386__) || defined(__x86_64__)
 #define PROCESSOR "Intel"
+#elif defined(__arm64__) || defined(__aarch64__)
+#define PROCESSOR "Apple Silicon"
 #else
 #error Unknown architecture
 #endif

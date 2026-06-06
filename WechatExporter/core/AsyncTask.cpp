@@ -12,9 +12,9 @@
 #include <fstream>
 #ifdef _WIN32
 #include <atlstr.h>
+#endif
 #ifndef NDEBUG
 #include <cassert>
-#endif
 #endif
 #include "FileSystem.h"
 #include "Utils.h"

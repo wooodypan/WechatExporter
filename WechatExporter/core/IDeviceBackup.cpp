@@ -96,10 +96,10 @@ void usleep(__int64 usec)
 }
 #endif
 
-enum plist_format_t
+enum local_plist_format_t
 {
-    PLIST_FORMAT_XML,
-    PLIST_FORMAT_BINARY
+    LOCAL_PLIST_FORMAT_XML,
+    LOCAL_PLIST_FORMAT_BINARY
 };
 
 std::string formatDiskSize(uint64_t size)
@@ -124,7 +124,7 @@ std::string formatDiskSize(uint64_t size)
     return std::string(buf);
 }
 
-int writePlistFile(plist_t plist, const std::string& filename, enum plist_format_t format)
+int writePlistFile(plist_t plist, const std::string& filename, enum local_plist_format_t format)
 {
     char *buffer = NULL;
     uint32_t length;
@@ -132,9 +132,9 @@ int writePlistFile(plist_t plist, const std::string& filename, enum plist_format
     if (!plist || filename.empty())
         return 0;
 
-    if (format == PLIST_FORMAT_XML)
+    if (format == LOCAL_PLIST_FORMAT_XML)
         plist_to_xml(plist, &buffer, &length);
-    else if (format == PLIST_FORMAT_BINARY)
+    else if (format == LOCAL_PLIST_FORMAT_BINARY)
         plist_to_bin(plist, &buffer, &length);
     else
         return 0;
@@ -156,7 +156,7 @@ int readPlistFile(plist_t *plist, const std::string& filename)
         return 0;
     }
 
-    plist_from_memory((const char *)&buffer[0], (uint32_t)buffer.size(), plist);
+    plist_from_memory((const char *)&buffer[0], (uint32_t)buffer.size(), plist, NULL);
 
     return 1;
 }
@@ -1780,7 +1780,7 @@ public:
     void handleProcessMessage(plist_t message, int& operation_ok, int& result_code, const std::string outputDir)
     {
 #ifndef NDEBUG
-        writePlistFile(message, combinePath(outputDir, "dbg", "error.plist"), PLIST_FORMAT_XML);
+        writePlistFile(message, combinePath(outputDir, "dbg", "error.plist"), LOCAL_PLIST_FORMAT_XML);
 #endif
         plist_t node_tmp = plist_array_get_item(message, 1);
         if (!PLIST_IS_DICT(node_tmp)) {
@@ -2295,7 +2295,7 @@ public:
         }
         
         fs::deleteFile(info_path);
-        writePlistFile(infoPlist, info_path.c_str(), PLIST_FORMAT_XML);
+        writePlistFile(infoPlist, info_path.c_str(), LOCAL_PLIST_FORMAT_XML);
         
         plist_free(infoPlist);
         infoPlist = NULL;
@@ -2376,7 +2376,7 @@ public:
 #else
                 std::string filePath = combinePath(outputPath, "dbg", "org", fileName);
 #endif
-                writePlistFile(message, filePath, PLIST_FORMAT_XML);
+                writePlistFile(message, filePath, LOCAL_PLIST_FORMAT_XML);
 #endif
                 
                 if (!strcmp(dlmsg, "DLMessageDownloadFiles")) {
