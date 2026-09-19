@@ -72,28 +72,29 @@
 #define ID_FORMAT_HTML                  32776
 #define ID_FORMAT_TEXT                  32777
 #define ID_FORMAT_PDF                   32778
-#define ID_OPT_DESC_ORDER               32779
-#define ID_OPT_DL_EMOJI                 32780
-#define ID_OPT_LM_ONSCROLL              32781
-#define ID_OPT_NORMALPAGINATION         32782
-#define ID_OPT_PAGINATION_YEAR          32783
-#define ID_OPT_PAGINATION_MONTH         32784
-#define ID_OPT_FILTER                   32785
-#define ID_OPT_INCREMENTALEXP           32786
-#define ID_OPT_SUBSCRIPTIONS            32787
-#define ID_HELP_HOMEPAGE                32788
-#define ID_FILE_EXP_ITUNES              32789
-#define ID_FILE_ITUNESBACKUPEXPORT      32790
-#define ID_FILE_DBG_LOGS                32791
-#define ID_FILE_OPENNING_FOLDER         32792
-#define ID_FILE_OPEN_FOLDER             32793
-#define ID_FILE_OPE_FOLDER              32794
+#define ID_FORMAT_JSON                  32779
+#define ID_OPT_DESC_ORDER               32780
+#define ID_OPT_DL_EMOJI                 32781
+#define ID_OPT_LM_ONSCROLL              32782
+#define ID_OPT_NORMALPAGINATION         32783
+#define ID_OPT_PAGINATION_YEAR          32784
+#define ID_OPT_PAGINATION_MONTH         32785
+#define ID_OPT_FILTER                   32786
+#define ID_OPT_INCREMENTALEXP           32787
+#define ID_OPT_SUBSCRIPTIONS            32788
+#define ID_HELP_HOMEPAGE                32789
+#define ID_FILE_EXP_ITUNES              32790
+#define ID_FILE_ITUNESBACKUPEXPORT      32791
+#define ID_FILE_DBG_LOGS                32792
+#define ID_FILE_OPENNING_FOLDER         32793
+#define ID_FILE_OPEN_FOLDER             32794
+#define ID_FILE_OPE_FOLDER              32795
 // Next default values for new objects
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        208
-#define _APS_NEXT_COMMAND_VALUE         32795
+#define _APS_NEXT_COMMAND_VALUE         32796
 #define _APS_NEXT_CONTROL_VALUE         1023
 #define _APS_NEXT_SYMED_VALUE           101
 #endif

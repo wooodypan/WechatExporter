@@ -52,6 +52,9 @@ enum EXPORT_OPTION : uint64_t
     EO_TEXT_MODE = 1ull << 12,
     EO_PDF_MODE = 1ull << 13,
     EO_DOC_MODE = 1ull << 14,
+    EO_JSON_MODE = 1ull << 15,
+    // 这些位里同一时间只应该有一种输出格式生效。
+    EO_OUTPUT_MASK = EO_TEXT_MODE | EO_PDF_MODE | EO_DOC_MODE | EO_JSON_MODE,
     
     EO_TIME_DESC = 1ull << 20,
     EO_USING_REMOTE_EMOJI = 1ull << 21,
@@ -98,14 +101,18 @@ public:
     void setTextMode(bool textMode = true)
     {
         if (textMode)
+        {
+            // 先清掉旧格式，再设置新格式，避免多个格式位同时为 1。
+            m_options &= ~EO_OUTPUT_MASK;
             m_options |= EO_TEXT_MODE;
+        }
         else
             m_options &= ~EO_TEXT_MODE;
     }
     
     bool isHtmlMode() const
     {
-        return (m_options & EO_TEXT_MODE) == 0 && (m_options & EO_PDF_MODE) == 0;
+        return (m_options & EO_OUTPUT_MASK) == 0;
     }
     
     bool isTextMode() const
@@ -115,9 +122,12 @@ public:
 
     void setPdfMode(bool pdfMode = true)
     {
-        setTextMode(!pdfMode);  // html mode
         if (pdfMode)
+        {
+            // PDF 也是一种输出格式，所以这里同样先清掉其它格式位。
+            m_options &= ~EO_OUTPUT_MASK;
             m_options |= EO_PDF_MODE;
+        }
         else
             m_options &= ~EO_PDF_MODE;
     }
@@ -125,6 +135,25 @@ public:
     bool isPdfMode() const
     {
         return (m_options & EO_PDF_MODE) == EO_PDF_MODE;
+    }
+
+    void setJsonMode(bool jsonMode = true)
+    {
+        if (jsonMode)
+        {
+            // JSON 不是模板变种，而是新的输出模式。
+            m_options &= ~EO_OUTPUT_MASK;
+            m_options |= EO_JSON_MODE;
+        }
+        else
+        {
+            m_options &= ~EO_JSON_MODE;
+        }
+    }
+
+    bool isJsonMode() const
+    {
+        return (m_options & EO_JSON_MODE) == EO_JSON_MODE;
     }
 
     void setOrder(bool asc = true)
@@ -223,7 +252,8 @@ public:
     
     bool isAsyncLoading() const
     {
-        return (m_options | EO_ASYNC_MASK) != 0;
+        // 这里必须用按位与判断，否则只要掩码不为 0，结果就几乎总是 true。
+        return (m_options & EO_ASYNC_MASK) != 0;
     }
     
     void setSyncLoading()

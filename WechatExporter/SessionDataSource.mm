@@ -335,7 +335,7 @@
     }
     else if([identifier isEqualToString:@"columnLastMsg"])
     {
-        cellView.textField.stringValue = sessionItem.lastMessage;
+        cellView.textField.stringValue = [NSString stringWithFormat:@"%@",sessionItem.lastMessage];
     }
 }
 

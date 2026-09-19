@@ -14,21 +14,557 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <codecvt>
+#include <locale>
 #include <sqlite3.h>
 #include <libxml/parser.h>
 #include <libxml/tree.h>
 #include <libxml/xpath.h>
 #include <json/json.h>
 #include <plist/plist.h>
+// 我们需要用 zstd 的"高级 API"来加载不带字典头的裸字典（ZSTD_createDDict_advanced），
+// 它声明在 ZSTD_STATIC_LINKING_ONLY 保护区里，所以必须在 include 之前先定义这个宏。
+#define ZSTD_STATIC_LINKING_ONLY
+#include <zstd.h>
+#include <cstdlib>
+#include <mutex>
+#include <atomic>
 
 #include "WechatObjects.h"
 #include "RawMessage.h"
 #include "XmlParser.h"
+#include "ZstdLiteralRecovery.h"
 #include "MMKVReader.h"
+#include "FileSystem.h"
 
 #ifdef _WIN32
 #include <atlconv.h>
 #endif
+
+static bool isValidUtf8(const char* data, size_t size)
+{
+    size_t i = 0;
+    while (i < size)
+    {
+        unsigned char c = static_cast<unsigned char>(data[i]);
+        if (c <= 0x7F)
+        {
+            ++i;
+            continue;
+        }
+
+        size_t extra = 0;
+        if ((c & 0xE0) == 0xC0)
+        {
+            if (c < 0xC2)
+            {
+                return false;
+            }
+            extra = 1;
+        }
+        else if ((c & 0xF0) == 0xE0)
+        {
+            extra = 2;
+        }
+        else if ((c & 0xF8) == 0xF0)
+        {
+            if (c > 0xF4)
+            {
+                return false;
+            }
+            extra = 3;
+        }
+        else
+        {
+            return false;
+        }
+
+        if (i + extra >= size)
+        {
+            return false;
+        }
+
+        for (size_t j = 1; j <= extra; ++j)
+        {
+            unsigned char cc = static_cast<unsigned char>(data[i + j]);
+            if ((cc & 0xC0) != 0x80)
+            {
+                return false;
+            }
+        }
+
+        if (extra == 2)
+        {
+            unsigned char c1 = static_cast<unsigned char>(data[i + 1]);
+            if (c == 0xE0 && c1 < 0xA0)
+            {
+                return false;
+            }
+            if (c == 0xED && c1 >= 0xA0)
+            {
+                return false;
+            }
+        }
+        else if (extra == 3)
+        {
+            unsigned char c1 = static_cast<unsigned char>(data[i + 1]);
+            if (c == 0xF0 && c1 < 0x90)
+            {
+                return false;
+            }
+            if (c == 0xF4 && c1 > 0x8F)
+            {
+                return false;
+            }
+        }
+
+        i += extra + 1;
+    }
+
+    return true;
+}
+
+static bool decodeUtf16(const char* data, size_t size, bool littleEndian, std::string& out)
+{
+    if ((size % 2) != 0)
+    {
+        return false;
+    }
+
+    std::u16string utf16;
+    utf16.reserve(size / 2);
+    for (size_t i = 0; i < size; i += 2)
+    {
+        uint16_t codeUnit = littleEndian
+            ? (static_cast<unsigned char>(data[i]) | (static_cast<unsigned char>(data[i + 1]) << 8))
+            : ((static_cast<unsigned char>(data[i]) << 8) | static_cast<unsigned char>(data[i + 1]));
+        utf16.push_back(static_cast<char16_t>(codeUnit));
+    }
+
+    try
+    {
+        std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> conv;
+        out = conv.to_bytes(utf16);
+        return true;
+    }
+    catch (...)
+    {
+        return false;
+    }
+}
+
+static std::string decodeBytes(const char* data, size_t size)
+{
+    if (NULL == data || size == 0)
+    {
+        return "";
+    }
+
+    if (isValidUtf8(data, size))
+    {
+        return std::string(data, size);
+    }
+
+    std::string decoded;
+    if (decodeUtf16(data, size, true, decoded))
+    {
+        return decoded;
+    }
+    if (decodeUtf16(data, size, false, decoded))
+    {
+        return decoded;
+    }
+
+    std::string fallback;
+    fallback.reserve(size);
+    for (size_t i = 0; i < size; ++i)
+    {
+        unsigned char c = static_cast<unsigned char>(data[i]);
+        fallback.push_back((c < 0x80) ? static_cast<char>(c) : '?');
+    }
+    return fallback;
+}
+
+// 微信（WCDB）会把一部分消息体用 zstd + 训练字典压缩后写进 Chat_xxx 表，
+// 压缩帧头里记着所用到字典的编号（DictID）。没有同编号的字典，这类帧就永远解不开，
+// 所以这里维护一张"已加载字典"表：key 是 DictID，value 是 zstd 的字典对象（DDict）。
+namespace
+{
+    // 微信消息字典的编号。实测 iOS 微信 8.0.x 的消息压缩帧头里写的都是 5，
+    // 所以"裸字典"（文件里没写编号的那种）默认也按 5 登记。
+    const unsigned WECHAT_MSG_DICT_ID = 5;
+
+    std::mutex g_zstdDictsMutex;
+    std::map<unsigned, ZSTD_DDict*> g_zstdDicts;
+
+    // "缺字典"统计，导出结束时会用它给用户一句明确的提示
+    std::atomic<unsigned> g_lastMissingDictId(0);    // 最近一次"帧里要求、本地却没有"的编号
+    std::atomic<size_t> g_missingDictMsgCount(0);    // 因为缺字典而没解开的消息条数
+    std::atomic<size_t> g_fragmentRecoveredMsgCount(0);  // 其中"至少抠出了明文片段"的条数
+}
+
+bool LoadWechatZstdDict(const std::string& filePath, unsigned assumedDictId)
+{
+    std::ifstream input(filePath, std::ios::binary);
+    if (!input)
+    {
+        return false;
+    }
+
+    std::vector<unsigned char> data((std::istreambuf_iterator<char>(input)),
+                                    std::istreambuf_iterator<char>());
+    if (data.size() < 8)
+    {
+        return false;
+    }
+
+    // 第一步：按"标准 zstd 字典"加载（文件自带字典头），这样能直接读到文件里写的 DictID
+    ZSTD_DDict* ddict = ZSTD_createDDict(data.data(), data.size());
+    unsigned dictId = (NULL != ddict) ? ZSTD_getDictID_fromDDict(ddict) : 0;
+
+    if (NULL != ddict && 0 == dictId)
+    {
+        // 能当字典用，但文件里没有字典头（俗称"裸字典"），读不到编号，换成下面第二种方式
+        ZSTD_freeDDict(ddict);
+        ddict = NULL;
+    }
+
+    if (NULL == ddict)
+    {
+        // 第二步：按"裸字典"加载，编号只能由我们指定（默认 5 = 微信消息字典）
+        dictId = (assumedDictId != 0) ? assumedDictId : WECHAT_MSG_DICT_ID;
+        ddict = ZSTD_createDDict_advanced(data.data(), data.size(),
+                                          ZSTD_dlm_byCopy, ZSTD_dct_rawContent, ZSTD_defaultCMem);
+        if (NULL == ddict)
+        {
+            return false;
+        }
+    }
+
+    std::lock_guard<std::mutex> guard(g_zstdDictsMutex);
+    std::map<unsigned, ZSTD_DDict*>::iterator it = g_zstdDicts.find(dictId);
+    if (it != g_zstdDicts.end())
+    {
+        ZSTD_freeDDict(it->second);
+        it->second = ddict;
+    }
+    else
+    {
+        g_zstdDicts[dictId] = ddict;
+    }
+    return true;
+}
+
+size_t LoadWechatZstdDictsFromDirectory(const std::string& dirPath)
+{
+    std::vector<std::string> subDirectories;
+    std::vector<std::string> subFiles;
+    if (!listDirectory(dirPath, subDirectories, subFiles))
+    {
+        return 0;
+    }
+
+    size_t loaded = 0;
+    for (const std::string& file : subFiles)
+    {
+        if (LoadWechatZstdDict(combinePath(dirPath, file)))
+        {
+            ++loaded;
+        }
+    }
+    return loaded;
+}
+
+std::vector<unsigned> GetLoadedWechatZstdDictIds()
+{
+    std::lock_guard<std::mutex> guard(g_zstdDictsMutex);
+
+    std::vector<unsigned> ids;
+    for (std::map<unsigned, ZSTD_DDict*>::const_iterator it = g_zstdDicts.begin(); it != g_zstdDicts.end(); ++it)
+    {
+        ids.push_back(it->first);
+    }
+    return ids;
+}
+
+bool HasWechatZstdDict(unsigned dictId)
+{
+    std::lock_guard<std::mutex> guard(g_zstdDictsMutex);
+    return g_zstdDicts.find(dictId) != g_zstdDicts.end();
+}
+
+unsigned GetLastMissingZstdDictId()
+{
+    return g_lastMissingDictId.load();
+}
+
+size_t GetMissingZstdDictCount()
+{
+    return g_missingDictMsgCount.load();
+}
+
+size_t GetFragmentRecoveredZstdCount()
+{
+    return g_fragmentRecoveredMsgCount.load();
+}
+
+void ResetMissingZstdDictStats()
+{
+    g_lastMissingDictId = 0;
+    g_missingDictMsgCount = 0;
+    g_fragmentRecoveredMsgCount = 0;
+}
+
+// 粗判一段内容像不像"正常的微信消息"。用途：帧要求的字典没登记时，我们会拿别的字典去碰运气
+// （zstd 用 DDict 解压时不校验编号），碰运气有可能解出一堆二进制乱码，这里把它筛掉，
+// 免得把乱码当成消息内容写进导出结果。
+static bool looksLikeDecodedMessage(const std::string& text)
+{
+    if (text.size() < 4)
+    {
+        return false;
+    }
+
+    const size_t sampleSize = (text.size() < 512) ? text.size() : 512;
+    size_t controlChars = 0;
+    for (size_t i = 0; i < sampleSize; ++i)
+    {
+        unsigned char c = static_cast<unsigned char>(text[i]);
+        // 可打印字符、换行、制表符都算正常；UTF-8 的中文等都在 0x80 以上，也放行
+        if (c >= 0x20 || c == '\n' || c == '\r' || c == '\t')
+        {
+            continue;
+        }
+        ++controlChars;
+    }
+
+    return controlChars * 10 <= sampleSize;   // 控制字符超过 10% 就当乱码
+}
+
+// 用某一份具体的字典把 zstd 数据解开，返回解压后的原始字节（失败返回空串）
+static std::string decompressZstdUsingDDict(const void* content, size_t size, ZSTD_DDict* ddict)
+{
+    ZSTD_DCtx* dctx = ZSTD_createDCtx();
+    if (NULL == dctx)
+    {
+        return "";
+    }
+
+    std::string output;
+    unsigned long long decompSize = ZSTD_getFrameContentSize(content, size);
+    if (decompSize != ZSTD_CONTENTSIZE_ERROR &&
+        decompSize != ZSTD_CONTENTSIZE_UNKNOWN &&
+        decompSize > 0)
+    {
+        std::vector<char> buf(static_cast<size_t>(decompSize));
+        size_t result = ZSTD_decompress_usingDDict(dctx,
+                                                   buf.data(), buf.size(),
+                                                   static_cast<const char*>(content), size,
+                                                   ddict);
+        if (!ZSTD_isError(result))
+        {
+            output.assign(buf.data(), result);
+        }
+    }
+
+    if (output.empty())
+    {
+        // 帧里没写解压后的大小（或者上面那条路没走通），改用流式解压兜底
+        if (!ZSTD_isError(ZSTD_DCtx_refDDict(dctx, ddict)))
+        {
+            ZSTD_inBuffer input = { content, size, 0 };
+            std::vector<char> chunk(ZSTD_DStreamOutSize());
+            while (input.pos < input.size)
+            {
+                ZSTD_outBuffer out = { chunk.data(), chunk.size(), 0 };
+                size_t ret = ZSTD_decompressStream(dctx, &out, &input);
+                if (ZSTD_isError(ret))
+                {
+                    output.clear();
+                    break;
+                }
+                output.append(chunk.data(), out.pos);
+                if (ret == 0)
+                {
+                    break;
+                }
+            }
+        }
+    }
+
+    ZSTD_freeDCtx(dctx);
+    return output;
+}
+
+// 试着用"已经登记过的字典"解开这段数据，成功时返回解压并转码后的文本，失败返回空串。
+// frameDictId：帧头里写的字典编号（0 表示这份数据压根没用字典）。
+// exactMatch：true = 用的就是帧里要求的那个编号的字典；false = 是拿别的字典碰运气解开的。
+static std::string decompressZstdWithDicts(const void* content, size_t size, unsigned& frameDictId, bool& exactMatch)
+{
+    frameDictId = ZSTD_getDictID_fromFrame(content, size);
+    exactMatch = false;
+    if (frameDictId == 0)
+    {
+        return "";
+    }
+
+    // 候选字典：先放帧里点名的那个，再放其它已经登记的（碰运气）
+    std::vector<std::pair<ZSTD_DDict*, bool> > candidates;
+    {
+        std::lock_guard<std::mutex> guard(g_zstdDictsMutex);
+        std::map<unsigned, ZSTD_DDict*>::const_iterator exact = g_zstdDicts.find(frameDictId);
+        if (exact != g_zstdDicts.end())
+        {
+            candidates.push_back(std::make_pair(exact->second, true));
+        }
+        for (std::map<unsigned, ZSTD_DDict*>::const_iterator it = g_zstdDicts.begin(); it != g_zstdDicts.end(); ++it)
+        {
+            if (it->first != frameDictId)
+            {
+                candidates.push_back(std::make_pair(it->second, false));
+            }
+        }
+    }
+
+    for (size_t i = 0; i < candidates.size(); ++i)
+    {
+        std::string raw = decompressZstdUsingDDict(content, size, candidates[i].first);
+        if (raw.empty())
+        {
+            continue;
+        }
+
+        std::string decoded = decodeBytes(raw.data(), raw.size());
+        if (!candidates[i].second && !looksLikeDecodedMessage(decoded))
+        {
+            continue;    // 碰运气解出来的东西不像消息，丢掉
+        }
+
+        exactMatch = candidates[i].second;
+        return decoded;
+    }
+
+    return "";
+}
+
+
+static std::string decodeMessageContent(const void* content, size_t size, int compressionType)
+{
+    if (NULL == content || size == 0)
+    {
+        return "";
+    }
+
+    const char* raw = reinterpret_cast<const char*>(content);
+    const uint8_t* bytes = reinterpret_cast<const uint8_t*>(content);
+    const bool isZstd = (size >= 4 &&
+                         bytes[0] == 0x28 && bytes[1] == 0xB5 &&
+                         bytes[2] == 0x2F && bytes[3] == 0xFD);
+
+    if (compressionType == 4 || isZstd)
+    {
+        unsigned frameDictId = 0;
+        bool exactMatch = false;
+        std::string withDict = decompressZstdWithDicts(content, size, frameDictId, exactMatch);
+        if (!withDict.empty())
+        {
+            return withDict;
+        }
+
+        // 帧头里写着"用了第 N 号字典"，但本地没有这份字典：
+        // 这种情况下无字典解压是必然失败的，没必要再往下试，直接给出明确的原因，
+        // 同时把编号记下来，导出结束时会汇总提示用户去补字典。
+        if (frameDictId != 0 && !HasWechatZstdDict(frameDictId))
+        {
+            g_lastMissingDictId = frameDictId;
+            ++g_missingDictMsgCount;
+
+            // 字典指望不上时，退一步把「字面量」里的明文片段抠出来。
+            // Raw/RLE 字面量是原样输出的字节、不依赖字典，抠出来能看出这条消息大概在说什么，
+            // 比只丢一句"解压失败"有用得多。抠不出来（霍夫曼字面量）才走下面的纯占位文案。
+            std::string fragments;
+            bool hasUnrecoverableLiterals = false;
+            if (extractZstdLiteralFragments(content, size, fragments, hasUnrecoverableLiterals) &&
+                looksLikePlainFragment(fragments))
+            {
+                ++g_fragmentRecoveredMsgCount;
+                return "[Compressed content: WeChat zstd dictionary (DictID=" + std::to_string(frameDictId) +
+                       ") is not loaded, so only plaintext fragments could be recovered] " + fragments;
+            }
+
+            return "[Compressed content: decompress failed: WeChat zstd dictionary (DictID=" +
+                   std::to_string(frameDictId) + ") is not loaded]";
+        }
+
+        unsigned long long decompSize = ZSTD_getFrameContentSize(content, size);
+        if (decompSize != ZSTD_CONTENTSIZE_ERROR &&
+            decompSize != ZSTD_CONTENTSIZE_UNKNOWN &&
+            decompSize > 0)
+        {
+            std::vector<char> buf(static_cast<size_t>(decompSize));
+            size_t result = ZSTD_decompress(buf.data(), static_cast<size_t>(decompSize), content, size);
+            if (!ZSTD_isError(result))
+            {
+                return decodeBytes(buf.data(), result);
+            }
+        }
+
+        ZSTD_DStream* stream = ZSTD_createDStream();
+        if (NULL != stream)
+        {
+            size_t initResult = ZSTD_initDStream(stream);
+            if (!ZSTD_isError(initResult))
+            {
+                ZSTD_inBuffer input = { content, size, 0 };
+                std::vector<char> outBuf(ZSTD_DStreamOutSize());
+                std::string decompressed;
+
+                while (input.pos < input.size)
+                {
+                    ZSTD_outBuffer output = { outBuf.data(), outBuf.size(), 0 };
+                    size_t ret = ZSTD_decompressStream(stream, &output, &input);
+                    if (ZSTD_isError(ret))
+                    {
+                        decompressed.clear();
+                        break;
+                    }
+                    decompressed.append(outBuf.data(), output.pos);
+                    if (ret == 0)
+                    {
+                        break;
+                    }
+                }
+
+                ZSTD_freeDStream(stream);
+
+                if (!decompressed.empty())
+                {
+                    return decodeBytes(decompressed.data(), decompressed.size());
+                }
+            }
+            else
+            {
+                ZSTD_freeDStream(stream);
+            }
+        }
+
+        // 走到这里说明：帧里没点名要字典（或者字典其实有、但解压仍然失败）。
+        // 同样先试试能不能抠出明文片段，抠不出来再给纯占位文案。
+        {
+            std::string fragments;
+            bool hasUnrecoverableLiterals = false;
+            if (extractZstdLiteralFragments(content, size, fragments, hasUnrecoverableLiterals) &&
+                looksLikePlainFragment(fragments))
+            {
+                return "[Compressed content: could not be decompressed, only plaintext fragments could be recovered] " + fragments;
+            }
+        }
+
+        return "[Compressed content: decompress failed]";
+    }
+
+    return decodeBytes(raw, size);
+}
 
 template<class T>
 bool parseMembers(const std::string& xml, T& f)
@@ -1957,7 +2493,7 @@ SessionParser::MessageEnumerator::MessageEnumerator(const Session& session, cons
         return;
     }
     
-    std::string sql = "SELECT CreateTime,Des,MesLocalID,Message,MesSvrID,Status,TableVer,Type FROM Chat_" + session.getHash();
+    std::string sql = "SELECT CreateTime,Des,MesLocalID,Message,MesSvrID,Status,TableVer,Type,WCDB_CT_Message FROM Chat_" + session.getHash();
     if (minId > 0)
     {
         // Incremental Exporting
@@ -2024,14 +2560,14 @@ bool SessionParser::MessageEnumerator::nextMessage(WXMSG& msg)
         msg.des = sqlite3_column_int(context->stmt, 1);
         msg.msgIdValue = sqlite3_column_int64(context->stmt, 2);
         msg.msgId = std::to_string(msg.msgIdValue);
-        const unsigned char* pMessage = sqlite3_column_text(context->stmt, 3);
-        if (pMessage != NULL)
+        msg.content.clear();
+
+        const void* blob = sqlite3_column_blob(context->stmt, 3);
+        int blobLen = sqlite3_column_bytes(context->stmt, 3);
+        if (blob != NULL && blobLen > 0)
         {
-            msg.content = reinterpret_cast<const char*>(pMessage);
-        }
-        else
-        {
-            msg.content.clear();
+            int compressionType = (sqlite3_column_type(context->stmt, 8) == SQLITE_NULL) ? 0 : sqlite3_column_int(context->stmt, 8);
+            msg.content = decodeMessageContent(blob, static_cast<size_t>(blobLen), compressionType);
         }
         msg.msgSvrId = (sqlite_uint64)sqlite3_column_int64(context->stmt, 4);
         msg.status = sqlite3_column_int(context->stmt, 5);

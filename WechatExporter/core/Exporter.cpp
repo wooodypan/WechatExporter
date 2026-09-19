@@ -29,6 +29,300 @@ static const size_t PAGE_SIZE = 100;
 static const size_t PAGE_SIZE = 1000;
 #endif
 
+namespace
+{
+
+std::string getTemplateValue(const TemplateValues& tv, const std::string& key)
+{
+    const std::map<std::string, std::string>& values = tv.getValues();
+    auto it = values.find(key);
+    return it == values.cend() ? "" : it->second;
+}
+
+std::string getTemplateValue(const std::vector<TemplateValues>& tvs, const std::string& key)
+{
+    for (auto it = tvs.cbegin(); it != tvs.cend(); ++it)
+    {
+        std::string value = getTemplateValue(*it, key);
+        if (!value.empty())
+        {
+            return value;
+        }
+    }
+    return "";
+}
+
+bool isRemotePath(const std::string& path)
+{
+    return startsWith(path, "http://") || startsWith(path, "https://");
+}
+
+std::string normalizeJsonText(const std::string& text)
+{
+    if (text.empty())
+    {
+        return text;
+    }
+    
+    std::string normalized = text;
+    static const std::vector<std::pair<std::string, std::string>> replaces = {
+        {"<br />", "\n"},
+        {"<br/>", "\n"},
+        {"<br>", "\n"}
+    };
+    replaceAll(normalized, replaces);
+    return normalized;
+}
+
+std::string getFileNameFromPath(const std::string& path)
+{
+    if (path.empty())
+    {
+        return "";
+    }
+    
+    std::string::size_type pos = path.find_last_of("/\\");
+    return (pos == std::string::npos) ? path : path.substr(pos + 1);
+}
+
+Json::Value buildJsonMessage(const Friend& user, const Session& session, const WXMSG& msg, const std::vector<TemplateValues>& assetTvs, const std::vector<TemplateValues>& textTvs)
+{
+    Json::Value item(Json::objectValue);
+
+    const TemplateValues* primaryAsset = assetTvs.empty() ? NULL : &assetTvs.front();
+    const TemplateValues* primaryText = textTvs.empty() ? primaryAsset : &textTvs.front();
+
+    std::string displayName = primaryText == NULL ? "" : getTemplateValue(*primaryText, "%%NAME%%");
+    if (displayName.empty() && primaryAsset != NULL)
+    {
+        displayName = getTemplateValue(*primaryAsset, "%%NAME%%");
+    }
+    if (displayName.empty())
+    {
+        if (msg.des == 0)
+        {
+            displayName = user.getDisplayName();
+        }
+        else if (!session.isChatroom())
+        {
+            displayName = session.getDisplayName();
+        }
+        else
+        {
+            // 群聊里"别人发的消息"：
+            //   - msg.des != 0 且会话是群聊，上面两种兜底都不适用；
+            //   - 正常情况下 %%NAME%% 是发送者昵称，但消息体若是被微信用 zstd 字典压缩存储、
+            //     本机又没有那份字典（MsgDict），连发送者 wxid 都抠不出来，%%NAME%% 会是空串。
+            // 这里给个占位名，保证 JSON 里的 display_name 永远不是空字符串。
+            // （占位文案定义在 MessageParser.cpp 的 UNKNOWN_CHATROOM_MEMBER）
+            displayName = "群成员";
+        }
+    }
+
+    std::string avatarSrc = primaryAsset == NULL ? "" : getTemplateValue(*primaryAsset, "%%AVATAR%%");
+    if (avatarSrc.empty() && primaryText != NULL)
+    {
+        avatarSrc = getTemplateValue(*primaryText, "%%AVATAR%%");
+    }
+    if (avatarSrc.empty())
+    {
+        // 同上：拿不到发送者头像时退回默认头像的路径（exportSession 已把这张图拷到输出目录），
+        // 保证 avatar_src 不是空串，前端不会出现"有名字没头像"的空洞。
+        avatarSrc = "Files/Portrait/DefaultAvatar.png";
+    }
+
+    std::string text = getTemplateValue(textTvs, "%%MESSAGE%%");
+    if (text.empty())
+    {
+        text = getTemplateValue(textTvs, "%%SHARINGTITLE%%");
+    }
+    if (text.empty())
+    {
+        text = getTemplateValue(textTvs, "%%CARDNAME%%");
+    }
+    if (text.empty())
+    {
+        text = getTemplateValue(textTvs, "%%REFERMSG%%");
+    }
+    if (text.empty())
+    {
+        text = msg.content;
+    }
+    else
+    {
+        text = normalizeJsonText(text);
+    }
+
+    std::string title = getTemplateValue(textTvs, "%%SHARINGTITLE%%");
+    if (title.empty())
+    {
+        title = getTemplateValue(textTvs, "%%CARDNAME%%");
+    }
+    if (title.empty())
+    {
+        title = getTemplateValue(assetTvs, "%%SHARINGTITLE%%");
+    }
+    if (title.empty())
+    {
+        title = getTemplateValue(assetTvs, "%%CARDNAME%%");
+    }
+    if (!title.empty())
+    {
+        title = normalizeJsonText(title);
+    }
+
+    std::string desc = getTemplateValue(textTvs, "%%MESSAGE%%");
+    if (desc.empty())
+    {
+        desc = getTemplateValue(textTvs, "%%REFERMSG%%");
+    }
+    if (desc.empty())
+    {
+        desc = getTemplateValue(assetTvs, "%%MESSAGE%%");
+    }
+    if (desc.empty())
+    {
+        desc = getTemplateValue(assetTvs, "%%REFERMSG%%");
+    }
+    if (!desc.empty())
+    {
+        desc = normalizeJsonText(desc);
+    }
+
+    std::string path = getTemplateValue(assetTvs, "%%IMGPATH%%");
+    if (path.empty())
+    {
+        path = getTemplateValue(assetTvs, "%%VIDEOPATH%%");
+    }
+    if (path.empty())
+    {
+        path = getTemplateValue(assetTvs, "%%AUDIOPATH%%");
+    }
+    if (path.empty())
+    {
+        path = getTemplateValue(assetTvs, "%%CHANNELTHUMBPATH%%");
+    }
+    if (path.empty())
+    {
+        path = getTemplateValue(assetTvs, "%%IMGTHUMBPATH%%");
+    }
+    if (path.empty())
+    {
+        std::string sharingUrl = getTemplateValue(assetTvs, "%%SHARINGURL%%");
+        if (!isRemotePath(sharingUrl))
+        {
+            path = sharingUrl;
+        }
+    }
+    if (path.empty())
+    {
+        std::string sharingImgPath = getTemplateValue(assetTvs, "%%SHARINGIMGPATH%%");
+        if (!isRemotePath(sharingImgPath))
+        {
+            path = sharingImgPath;
+        }
+    }
+    if (path.empty())
+    {
+        std::string emojiPath = getTemplateValue(assetTvs, "%%EMOJIPATH%%");
+        if (!isRemotePath(emojiPath))
+        {
+            path = emojiPath;
+        }
+    }
+    if (path.empty())
+    {
+        std::string cardImgPath = getTemplateValue(assetTvs, "%%CARDIMGPATH%%");
+        if (!isRemotePath(cardImgPath))
+        {
+            path = cardImgPath;
+        }
+    }
+
+    std::string url = getTemplateValue(assetTvs, "%%SHARINGURL%%");
+    if (!isRemotePath(url))
+    {
+        url.clear();
+        std::string sharingImgPath = getTemplateValue(assetTvs, "%%SHARINGIMGPATH%%");
+        if (isRemotePath(sharingImgPath))
+        {
+            url = sharingImgPath;
+        }
+        else
+        {
+            std::string channelUrl = getTemplateValue(assetTvs, "%%CHANNELURL%%");
+            if (!channelUrl.empty())
+            {
+                url = channelUrl;
+            }
+        }
+    }
+    if (url.empty())
+    {
+        std::string rawEmojiPath = getTemplateValue(assetTvs, "%%RAWEMOJIPATH%%");
+        if (isRemotePath(rawEmojiPath))
+        {
+            url = rawEmojiPath;
+        }
+    }
+    if (url.empty())
+    {
+        std::string emojiPath = getTemplateValue(assetTvs, "%%EMOJIPATH%%");
+        if (isRemotePath(emojiPath))
+        {
+            url = emojiPath;
+        }
+    }
+
+    std::string fileName = getFileNameFromPath(path);
+
+    item["type"] = msg.type;
+    //你撤回了一条消息10000,撤回消息是notice type10002，没下载的图片是thumb，语音是audio, 图片type是3,视频是43
+//    item["template_name"] = primaryAsset == NULL ? "" : primaryAsset->getName();
+    item["is_send"] = msg.des == 0;
+    item["timestamp"] = Json::Value(static_cast<int64_t>(msg.createTime));
+    item["server_id"] = msg.msgSvrId > 0 ? std::to_string(msg.msgSvrId) : msg.msgId;
+//    item["msg_id"] = msg.msgId;
+//    item["local_id"] = Json::Value(static_cast<int64_t>(msg.msgIdValue));
+//    item["status"] = msg.status;
+//    item["table_version"] = msg.tableVersion;
+    item["display_name"] = displayName;
+    item["avatar_src"] = avatarSrc;
+    item["text"] = text;
+//    item["session_usr_name"] = session.getUsrName();
+//    item["session_display_name"] = session.getDisplayName();
+//    item["account_usr_name"] = user.getUsrName();
+//    item["account_display_name"] = user.getDisplayName();
+//    if (text != msg.content) {
+//        item["raw_content"] = msg.content;
+//        printf("raw_content");
+//    }
+    if (!desc.empty() && text != desc) {
+        item["desc"] = desc;
+        printf("desc");
+    }
+    if (!title.empty())
+    {
+        item["title"] = title;
+    }
+    if (!path.empty())
+    {
+        item["path"] = path;
+    }
+    if (!fileName.empty())
+    {
+        item["file_name"] = fileName;
+    }
+    if (!url.empty())
+    {
+        item["url"] = url;
+    }
+
+    return item;
+}
+
+}
+
 Exporter::Exporter(const std::string& workDir, const std::string& backup, const std::string& output, Logger* logger, PdfConverter* pdfConverter)
 {
     m_running = false;
@@ -46,6 +340,24 @@ Exporter::Exporter(const std::string& workDir, const std::string& backup, const 
     m_extName = "html";
     m_templatesName = "templates";
     m_exportContext = NULL;
+
+    // 字典压缩的消息（WCDB + zstd，帧里带 DictID）只有拿到微信那份字典才能解开，
+    // 微信官方不提供，所以这里支持几种"用户把解密后的字典丢进来就能用"的方式：
+    //   1) 环境变量 WECHAT_ZSTD_DICT 指向字典文件
+    //   2) <工作目录>/res/zstd/  （推荐，改完代码/重新打包都不会丢）
+    //   3) <工作目录>/zstd/ 和 <工作目录>/dict/
+    ResetMissingZstdDictStats();
+    const char* dictPath = getenv("WECHAT_ZSTD_DICT");
+    if (dictPath != NULL && dictPath[0] != '\0')
+    {
+        LoadWechatZstdDict(dictPath);
+    }
+
+    const char* dictDirs[] = { "res/zstd", "res/Zstd", "zstd", "dict" };
+    for (size_t i = 0; i < sizeof(dictDirs) / sizeof(dictDirs[0]); ++i)
+    {
+        LoadWechatZstdDictsFromDirectory(combinePath(workDir, dictDirs[i]));
+    }
 }
 
 Exporter::~Exporter()
@@ -290,6 +602,27 @@ bool Exporter::runImpl()
 
     m_logger->write(formatString(m_resManager.getLocaleString("iTunes Backup: %s"), m_backup.c_str()));
 
+    // 先报告字典加载情况：群聊里"别人发的"图片/表情/链接等消息是被 zstd + 微信自带字典压缩存的，
+    // 没有那份字典就解不开。把手上已有的字典编号打出来，方便排查为什么有些消息是空的。
+    std::vector<unsigned> loadedDictIds = GetLoadedWechatZstdDictIds();
+    if (loadedDictIds.empty())
+    {
+        m_logger->debug("No WeChat zstd dictionary loaded. Dictionary-compressed messages cannot be decompressed.");
+    }
+    else
+    {
+        std::ostringstream dictIdStream;
+        for (size_t i = 0; i < loadedDictIds.size(); ++i)
+        {
+            if (i > 0)
+            {
+                dictIdStream << ", ";
+            }
+            dictIdStream << loadedDictIds[i];
+        }
+        m_logger->debug("WeChat zstd dictionary loaded: DictID " + dictIdStream.str());
+    }
+
     if (!loadITunes())
     {
         m_logger->write(formatString(m_resManager.getLocaleString("Failed to parse the backup data of iTunes in the directory: %s"), m_backup.c_str()));
@@ -374,6 +707,8 @@ bool Exporter::runImpl()
         std::string userOutputPath;
         exportUser(*it, userOutputPath);
         
+        if (!m_options.isJsonMode())
+        {
         std::string userItem = m_resManager.getTemplate("listitem");
         replaceAll(userItem, "%%ITEMPICPATH%%", userOutputPath + "/Portrait/" + it->getLocalPortrait());
         if (!m_options.isTextMode())
@@ -388,9 +723,13 @@ bool Exporter::runImpl()
         }
         
         htmlBody += userItem;
+        }
     }
     
-    std::string fileName = combinePath(m_output, "index." + m_extName);
+    std::string fileName;
+    if (!m_options.isJsonMode())
+    {
+        fileName = combinePath(m_output, "index." + m_extName);
 
     std::string html = m_resManager.getTemplate("listframe");
     
@@ -398,6 +737,7 @@ bool Exporter::runImpl()
     replaceAll(html, "%%TBODY%%", htmlBody);
     
     writeFile(fileName, html);
+    }
     
     m_options = orgOptions;
     if (m_exportContext->getNumberOfSessions() > 0)
@@ -413,6 +753,34 @@ bool Exporter::runImpl()
     time_t endTime = 0;
     std::time(&endTime);
     int seconds = static_cast<int>(difftime(endTime, startTime));
+
+    // 如果有消息因为"缺微信的 zstd 字典"而解不开，这里给一句明确的交代。
+    // 否则用户只会看到一堆 "[Compressed content: decompress failed]" 的占位文案，不知道病根在哪。
+    if (GetMissingZstdDictCount() > 0)
+    {
+        const size_t fragmentCount = GetFragmentRecoveredZstdCount();
+
+        std::ostringstream warning;
+        warning << "有 " << GetMissingZstdDictCount() << " 条消息没能完整解压：微信把它们用 zstd + 自带字典压缩后存储，"
+                << "压缩帧里要求的字典编号是 " << GetLastMissingZstdDictId() << "，而本机没有这份字典。"
+                << "把解密后的 MsgDict 放到 res/zstd/ 目录下（或用环境变量 WECHAT_ZSTD_DICT 指向该文件），再导出一次就能完整解开。";
+
+        if (fragmentCount > 0)
+        {
+            // 压缩帧里"原样输出"的那部分字节（字面量）不依赖字典，我们已经把它们抠出来了，
+            // 所以这部分消息虽然不完整，但至少能看到大概内容。
+            warning << "其中 " << fragmentCount << " 条至少还原出了明文片段（前缀里带 [Compressed content: ... plaintext fragments ...] 标记）；"
+                    << "剩下 " << (GetMissingZstdDictCount() - fragmentCount) << " 条的明文被霍夫曼编码过、码表存在字典里，";
+        }
+        else
+        {
+            warning << "这些消息的明文被霍夫曼编码过、码表存在字典里，";
+        }
+
+        warning << "缺字典时连片段都取不出来，内容只能是占位文案，群里这类消息的发送者也只会是占位名。";
+        m_logger->write(warning.str());
+    }
+
     std::ostringstream stream;
     
     int minutes = seconds / 60;
@@ -525,6 +893,9 @@ bool Exporter::exportUser(Friend& user, std::string& userOutputPath)
 #endif
 
     MessageParser msgParser(*m_iTunesDb, *m_iTunesDbShare, taskManager, friends, *myself, m_options, m_workDir, outputBase, m_resManager);
+    ExportOption textOptions(m_options);
+    textOptions.setTextMode();
+    MessageParser textMsgParser(*m_iTunesDb, *m_iTunesDbShare, taskManager, friends, *myself, textOptions, m_workDir, outputBase, m_resManager);
     
     if (!m_options.isTextMode())
     {
@@ -630,11 +1001,11 @@ bool Exporter::exportUser(Friend& user, std::string& userOutputPath)
             // Download avatar for session
             msgParser.copyPortraitIcon(&(*it), *it, combinePath(outputBase, "Portrait"));
         }
-        int count = exportSession(*myself, msgParser, *it, userBase, outputBase);
+        int count = exportSession(*myself, msgParser, textMsgParser, *it, userBase, outputBase);
         
         m_logger->write(formatString(m_resManager.getLocaleString("Succeeded handling %d messages."), count));
 
-        if (count > 0)
+        if (count > 0 && !m_options.isJsonMode())
         {
             std::string userItem = m_resManager.getTemplate("listitem");
             
@@ -678,12 +1049,15 @@ bool Exporter::exportUser(Friend& user, std::string& userOutputPath)
         }
     }
 
+    if (!m_options.isJsonMode())
+    {
     std::string html = m_resManager.getTemplate("listframe");
     replaceAll(html, "%%USERNAME%%", " - " + user.getDisplayName());
     replaceAll(html, "%%TBODY%%", userBody);
     
     std::string fileName = combinePath(outputBase, "index." + m_extName);
     writeFile(fileName, html);
+    }
 
     size_t dlCount = 0;
     size_t prevDlCount = 0;
@@ -836,21 +1210,26 @@ bool Exporter::buildScriptFile(const std::string& fileName, std::vector<std::str
     return true;
 }
 
-int Exporter::exportSession(const Friend& user, const MessageParser& msgParser, const Session& session, const std::string& userBase, const std::string& outputBase)
+int Exporter::exportSession(const Friend& user, const MessageParser& msgParser, const MessageParser& textMsgParser, const Session& session, const std::string& userBase, const std::string& outputBase)
 {
+    (void)userBase;
     if (session.isDbFileEmpty())
     {
         return 0;
     }
     
+    const bool jsonMode = m_options.isJsonMode();
     std::string sessionBasePath = combinePath(outputBase, session.getOutputFileName(), "Files");
     if (!m_options.isTextMode())
     {
         std::string portraitPath = combinePath(sessionBasePath, "Portrait");
         makeDirectory(portraitPath);
-        // std::string defaultPortrait = combinePath(portraitPath, "DefaultAvatar.png");
-        // copyFile(combinePath(m_workDir, "res", "DefaultAvatar.png"), defaultPortrait, true);
-        
+
+        // 顺手把默认头像拷进输出目录：群聊里"发送者认不出来"的消息会用它兜底，
+        // 这样 JSON 里的 avatar_src / HTML 里的头像都不会指向一个不存在的文件。
+        copyFile(combinePath(m_workDir, "res", "DefaultAvatar.png"),
+                 combinePath(portraitPath, "DefaultAvatar.png"), false);
+
         makeDirectory(combinePath(sessionBasePath, "Emoji"));
     }
 
@@ -875,14 +1254,15 @@ int Exporter::exportSession(const Friend& user, const MessageParser& msgParser, 
     int numberOfMsgs = 0;
     SessionParser sessionParser(m_options);
     std::unique_ptr<SessionParser::MessageEnumerator> enumerator(sessionParser.buildMsgEnumerator(session, maxMsgId));
-    std::vector<TemplateValues> tvs;
+    std::vector<TemplateValues> assetTvs;
+    std::vector<TemplateValues> textTvs;
     std::unique_ptr<Pager> pager;
-    uint16_t year = 0;
-    uint16_t month = 0;
-    size_t msgPosOfPage = 0;
     
-    std::string dataPath = combinePath(outputBase, session.getOutputFileName(), "Files", "Data");
-    makeDirectory(dataPath);
+    std::string dataPath;
+    if (!jsonMode)
+    {
+        dataPath = combinePath(outputBase, session.getOutputFileName(), "Files", "Data");
+        makeDirectory(dataPath);
     
     if (m_options.isAsyncLoading())
     {
@@ -901,8 +1281,17 @@ int Exporter::exportSession(const Friend& user, const MessageParser& msgParser, 
     }
     else
     {
-        pager.reset(new Pager());
+            pager.reset(new Pager());
+        }
     }
+    
+    Json::StreamWriterBuilder jsonBuilder;
+#ifndef NDEBUG
+    jsonBuilder["indentation"] = "\t";
+    jsonBuilder["emitUTF8"] = true;
+#else
+    jsonBuilder["indentation"] = "";
+#endif
     
     WXMSG msg;
 #if !defined(NDEBUG) || defined(DBG_PERF)
@@ -923,8 +1312,10 @@ int Exporter::exportSession(const Friend& user, const MessageParser& msgParser, 
             maxMsgId = msg.msgIdValue;
         }
         
-        tvs.clear();
-        if (!msgParser.parse(msg, session, tvs))
+        const WXMSG rawMsg = msg;
+        assetTvs.clear();
+        WXMSG assetMsg = msg;
+        if (!msgParser.parse(assetMsg, session, assetTvs))
         {
             if (hasDebugLogs() && msgParser.hasError())
             {
@@ -932,10 +1323,27 @@ int Exporter::exportSession(const Friend& user, const MessageParser& msgParser, 
             }
         }
 
-        exportMessage(session, tvs, messages);
+        if (jsonMode)
+        {
+            textTvs.clear();
+            WXMSG textMsg = rawMsg;
+            if (!textMsgParser.parse(textMsg, session, textTvs))
+            {
+                if (hasDebugLogs() && textMsgParser.hasError())
+                {
+                    m_logger->debug(textMsgParser.getError());
+                }
+            }
+            
+            messages.push_back(Json::writeString(jsonBuilder, buildJsonMessage(user, session, rawMsg, assetTvs, textTvs)));
+        }
+        else
+        {
+            exportMessage(session, assetTvs, messages);
+            pager->buildNewPage(&assetMsg, messages);
+        }
         ++numberOfMsgs;
 
-        pager->buildNewPage(&msg, messages);
         
         notifySessionProgress(session.getUsrName(), session.getData(), numberOfMsgs, session.getRecordCount());
 #if !defined(NDEBUG) || defined(DBG_PERF)
@@ -978,6 +1386,16 @@ int Exporter::exportSession(const Friend& user, const MessageParser& msgParser, 
     serializeMessages(rawMsgFileName, messages);
     
     // m_logger->debug("After serializeMessages.");
+    if (jsonMode)
+    {
+        std::string fileName = combinePath(outputBase, session.getOutputFileName(), "index." + m_extName);
+        std::string json = "[" + join(messages.cbegin(), messages.cend(), ",") + "]";
+        if (!writeFile(fileName, json))
+        {
+            m_logger->write("Failed to write chat history file: " + fileName);
+        }
+        return numberOfMsgs;
+    }
 
     if (numberOfMsgs > 0)
     {

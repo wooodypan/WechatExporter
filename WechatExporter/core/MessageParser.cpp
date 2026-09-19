@@ -19,6 +19,13 @@
 
 #define DIR_ASSETS  "Files"
 
+// 群聊里"别人发的消息"如果认不出发送者，就用这个名字兜底。
+// 什么时候会认不出来：消息体是被 zstd 字典压缩过的，而本机没有微信那份字典（MsgDict），
+// 这时 msg.content 里那句"[Compressed content: decompress failed...]"里当然抠不出 wxid 前缀。
+// 留空字符串会让 HTML 头像/名字和导出的 JSON 字段都是空的，所以这里给个明确的占位。
+// 想换文案（比如英文 "Group member"）改这一行即可。
+#define UNKNOWN_CHATROOM_MEMBER "群成员"
+
 MessageParser::MessageParser(const ITunesDb& iTunesDb, const ITunesDb& iTunesDbShare, TaskManager& taskManager, Friends& friends, Friend myself, const ExportOption& options, const std::string& resPath, const std::string& outputPath, const ResManager& resManager) : m_iTunesDb(iTunesDb), m_iTunesDbShare(iTunesDbShare), m_resManager(resManager), m_taskManager(taskManager), m_friends(friends), m_myself(myself), m_options(options), m_resPath(resPath), m_outputPath(outputPath)
 {
     m_userBase = "Documents/" + m_myself.getHash();
@@ -38,23 +45,18 @@ bool MessageParser::parse(WXMSG& msg, const Session& session, std::vector<Templa
     std::string forwardedMsg;
     std::string forwardedMsgTitle;
 
+    // 群聊里"别人发的"消息，content 开头是发送者前缀，形如：wxid_xxx:\n消息正文。
+    // 这里先把发送者 wxid 抠出来，剩下的才算真正的消息内容；抠不出来（senderId 仍为空）
+    // 就按"发送者未知"处理，下面兜底成占位名 + 默认头像。
     std::string senderId = "";
-    if (session.isChatroom())
+    if (session.isChatroom() && msg.des != 0)
     {
-        if (msg.des != 0)
-        {
-            std::string::size_type enter = msg.content.find(":\n");
-            if (enter != std::string::npos && enter + 2 < msg.content.size())
-            {
-                senderId = msg.content.substr(0, enter);
-                msg.content = msg.content.substr(enter + 2);
-            }
-        }
+        splitChatroomSender(msg.content, senderId);
     }
 
 #ifndef NDEBUG
-    writeFile(combinePath(m_outputPath, "../dbg", "msg_type_" + std::to_string(msg.type) + ".txt"), msg.content);
-    writeFile(combinePath(m_outputPath, "../dbg", "msg_" + msg.msgId + ".txt"), msg.content);
+//    writeFile(combinePath(m_outputPath, "../dbg", "msg_type_" + std::to_string(msg.type) + ".txt"), msg.content);
+//    writeFile(combinePath(m_outputPath, "../dbg", "msg_" + msg.msgId + ".txt"), msg.content);
 #endif
 #if !defined(NDEBUG) || defined(DBG_PERF)
     writeFile(combinePath(m_outputPath, "../dbg", "lastmsg.txt"), msg.content);
@@ -177,8 +179,14 @@ bool MessageParser::parse(WXMSG& msg, const Session& session, std::vector<Templa
             }
             else
             {
-                tv["%%NAME%%"] = senderId;
-                tv["%%AVATAR%%"] = "";
+                // 走到这里说明发送者确实认不出来（最常见的原因：消息体被 zstd 字典压缩、
+                // 而本机没有微信那份字典，抠不出 wxid 前缀）。
+                // 这里不留空串：空名字 + 空头像在 HTML 和 JSON 里都是坏数据，
+                // 统一用"占位名 + 默认头像"兜底，结构上和正常消息保持一致。
+                tv["%%NAME%%"] = UNKNOWN_CHATROOM_MEMBER;
+                tv["%%WXNAME%%"] = "";
+                tv["%%AVATAR%%"] = portraitUrlPath + "DefaultAvatar.png";
+                ensureDefaultPortraitIconExisted(combinePath(session.getOutputFileName(), portraitPath));
             }
         }
     }

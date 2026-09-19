@@ -3,7 +3,7 @@
 "1GT-FK-TVG.title" = "...";
 
 /* Class = "NSMenuItem"; title = "WechatExporter"; ObjectID = "1Xt-HY-uBw"; */
-"1Xt-HY-uBw.title" = "WechatExporter";
+"1Xt-HY-uBw.title" = "WechatExporterJSON";
 
 /* Class = "NSMenuItem"; title = "Quit WechatExporter"; ObjectID = "4sb-4s-VLi"; */
 "4sb-4s-VLi.title" = "Quit WechatExporter";
@@ -135,7 +135,7 @@
 "uG2-8c-wjP.title" = "Options";
 
 /* Class = "NSMenu"; title = "WechatExporter"; ObjectID = "uQy-DD-JDr"; */
-"uQy-DD-JDr.title" = "WechatExporter";
+"uQy-DD-JDr.title" = "WechatExporterJSON";
 
 /* Class = "NSTextFieldCell"; title = "Output Directory:"; ObjectID = "uh4-ix-NCq"; */
 "uh4-ix-NCq.title" = "Output Directory:";

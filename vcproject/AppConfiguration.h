@@ -12,7 +12,7 @@ class AppConfiguration
 {
 public:
 
-	enum { OUTPUT_FORMAT_HTML = 0, OUTPUT_FORMAT_TEXT, OUTPUT_FORMAT_PDF, OUTPUT_FORMAT_LAST };
+	enum { OUTPUT_FORMAT_HTML = 0, OUTPUT_FORMAT_TEXT, OUTPUT_FORMAT_PDF, OUTPUT_FORMAT_JSON, OUTPUT_FORMAT_LAST };
 
 	static void SetDescOrder(BOOL descOrder);
 	static BOOL GetDescOrder();

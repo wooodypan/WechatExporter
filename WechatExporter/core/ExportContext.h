@@ -198,7 +198,8 @@ public:
         
         m_maxIdForSession = 0;
         sql = "SELECT MAX(MesLocalID) from Chat_" + session.getHash();
-        
+        printf("当前处理表: Chat_%s\n", session.getHash().c_str());
+
         rc = sqlite3_prepare_v2(m_db, sql.c_str(), (int)(sql.size()), &m_stmt, NULL);
         if (rc == SQLITE_OK)
         {

@@ -162,15 +162,15 @@ bool XmlParser::getNodeAttributeValue(xmlNodePtr node, const std::string& attrib
 
 XmlParser::XmlParser(const std::string& xml, bool noError/* = false*/) : m_doc(NULL), m_xpathCtx(NULL)
 {
-    int options = XML_PARSE_RECOVER;
-    if (noError)
-    {
-        options |= XML_PARSE_NOERROR;
-    }
-    
-    // xmlSetGenericErrorFunc(NULL, xmlGenericErrorImpl);
-    // xmlSetStructuredErrorFunc(NULL, xmlStructuredErrorImpl);
-    
+    // WeChat message content is frequently not well-formed XML (empty, plain
+    // text, or even binary data). XML_PARSE_RECOVER lets libxml2 continue, but
+    // by default it still dumps "Start tag expected, '<' not found" style errors
+    // to stderr. Always suppress error/warning reporting so malformed content is
+    // handled silently; callers detect failure via the parse* return values.
+    // The noError flag is kept for backward compatibility but is now redundant.
+    (void)noError;
+    int options = XML_PARSE_RECOVER | XML_PARSE_NOERROR | XML_PARSE_NOWARNING;
+
     m_doc = xmlReadMemory(xml.c_str(), static_cast<int>(xml.size()), NULL, NULL, options);
     if (m_doc != NULL)
     {

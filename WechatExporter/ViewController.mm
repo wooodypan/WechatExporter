@@ -769,6 +769,11 @@
         m_exporter->setExtName("txt");
         m_exporter->setTemplatesName("templates_txt");
     }
+    else if (options.isJsonMode())
+    {
+        // JSON 模式下会话文件名固定输出为 index.json。
+        m_exporter->setExtName("json");
+    }
 
     if (options.isPdfMode())
     {

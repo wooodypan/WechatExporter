@@ -65,6 +65,10 @@
         {
             menuItem.state = [AppConfiguration isPdfMode] && m_pdfSupported ? NSControlStateValueOn : NSControlStateValueOff;
         }
+        else if ([@"jsonMode" isEqual:menuItem.identifier])
+        {
+            menuItem.state = [AppConfiguration isJsonMode] ? NSControlStateValueOn : NSControlStateValueOff;
+        }
     }
     
     NSMenuItem *optionsMenu = [mainMenu itemAtIndex:3];
@@ -149,11 +153,25 @@
 
 - (IBAction)formatMenuItemClick:(NSMenuItem *)sender
 {
-    if ([sender.identifier isEqualToString:@"htmlMode"] || [sender.identifier isEqualToString:@"textMode"] || [sender.identifier isEqualToString:@"pdfMode"])
+    // 菜单层只负责把“用户选了哪种格式”写回配置，
+    // 真正的导出分支在 Exporter / ViewController 里处理。
+    if ([sender.identifier isEqualToString:@"htmlMode"] || [sender.identifier isEqualToString:@"textMode"] || [sender.identifier isEqualToString:@"pdfMode"] || [sender.identifier isEqualToString:@"jsonMode"])
     {
         if (sender.state == NSControlStateValueOff)
         {
-            NSInteger outputFormat = [sender.identifier isEqualToString:@"htmlMode"] ? OUTPUT_FORMAT_HTML : ([sender.identifier isEqualToString:@"pdfMode"] ? OUTPUT_FORMAT_PDF : OUTPUT_FORMAT_TEXT);
+            NSInteger outputFormat = OUTPUT_FORMAT_HTML;
+            if ([sender.identifier isEqualToString:@"textMode"])
+            {
+                outputFormat = OUTPUT_FORMAT_TEXT;
+            }
+            else if ([sender.identifier isEqualToString:@"pdfMode"])
+            {
+                outputFormat = OUTPUT_FORMAT_PDF;
+            }
+            else if ([sender.identifier isEqualToString:@"jsonMode"])
+            {
+                outputFormat = OUTPUT_FORMAT_JSON;
+            }
             [AppConfiguration setOutputFormat:outputFormat];
             BOOL htmlMode = [AppConfiguration isHtmlMode];
             
@@ -161,7 +179,7 @@
             NSMenu *mainMenu = [[NSApplication sharedApplication] mainMenu];
 
             NSMenuItem *formatMenu = [mainMenu itemAtIndex:2];
-            for (NSInteger idx = 0; idx < 3; idx++)
+            for (NSInteger idx = 0; idx < [formatMenu.submenu.itemArray count]; idx++)
             {
                 menuItem = [formatMenu.submenu itemAtIndex:idx];
                 menuItem.state = [menuItem.identifier isEqualToString:sender.identifier] ? NSControlStateValueOn : NSControlStateValueOff;

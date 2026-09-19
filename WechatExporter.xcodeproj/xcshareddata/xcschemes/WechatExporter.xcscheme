@@ -15,8 +15,8 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "343F6111252322D500FFE085"
-               BuildableName = "WechatExporter.app"
-               BlueprintName = "WechatExporter"
+               BuildableName = "WechatExporterJSON.app"
+               BlueprintName = "WechatExporterJSON"
                ReferencedContainer = "container:WechatExporter.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -45,11 +45,17 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "343F6111252322D500FFE085"
-            BuildableName = "WechatExporter.app"
-            BlueprintName = "WechatExporter"
+            BuildableName = "WechatExporterJSON.app"
+            BlueprintName = "WechatExporterJSON"
             ReferencedContainer = "container:WechatExporter.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
+      <CommandLineArguments>
+         <CommandLineArgument
+            argument = "--disable-sandbox"
+            isEnabled = "YES">
+         </CommandLineArgument>
+      </CommandLineArguments>
    </LaunchAction>
    <ProfileAction
       buildConfiguration = "Release"
@@ -62,8 +68,8 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "343F6111252322D500FFE085"
-            BuildableName = "WechatExporter.app"
-            BlueprintName = "WechatExporter"
+            BuildableName = "WechatExporterJSON.app"
+            BlueprintName = "WechatExporterJSON"
             ReferencedContainer = "container:WechatExporter.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>

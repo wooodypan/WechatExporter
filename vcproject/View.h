@@ -971,6 +971,11 @@ public:
 			m_exporter->setExtName("txt");
 			m_exporter->setTemplatesName("templates_txt");
 		}
+		else if (options.isJsonMode())
+		{
+			// Windows 侧和 macOS 侧保持一致：JSON 会话文件输出成 index.json。
+			m_exporter->setExtName("json");
+		}
 
 		m_exporter->setOptions(options);
 		
