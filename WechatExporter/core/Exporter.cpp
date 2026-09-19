@@ -15,6 +15,8 @@
 #endif
 #include "TaskManager.h"
 #include "WechatParser.h"
+// 缺字典时的兜底文案（标记 / 占位）定义在这里，导出结束的提示里要原样引用，避免两边写岔
+#include "WechatCompressedText.h"
 #include "ExportContext.h"
 #ifdef _WIN32
 #include <winsock.h>
@@ -755,21 +757,39 @@ bool Exporter::runImpl()
     int seconds = static_cast<int>(difftime(endTime, startTime));
 
     // 如果有消息因为"缺微信的 zstd 字典"而解不开，这里给一句明确的交代。
-    // 否则用户只会看到一堆 "[Compressed content: decompress failed]" 的占位文案，不知道病根在哪。
+    // 否则用户只会看到一堆"内容不完整/内容无法还原"的占位文案，不知道病根在哪。
     if (GetMissingZstdDictCount() > 0)
     {
         const size_t fragmentCount = GetFragmentRecoveredZstdCount();
+        const size_t unknownIdCount = GetUnknownDictIdZstdMsgCount();
+        const unsigned lastDictId = GetLastMissingZstdDictId();
 
         std::ostringstream warning;
         warning << "有 " << GetMissingZstdDictCount() << " 条消息没能完整解压：微信把它们用 zstd + 自带字典压缩后存储，"
-                << "压缩帧里要求的字典编号是 " << GetLastMissingZstdDictId() << "，而本机没有这份字典。"
-                << "把解密后的 MsgDict 放到 res/zstd/ 目录下（或用环境变量 WECHAT_ZSTD_DICT 指向该文件），再导出一次就能完整解开。";
+                << "解压时必须用微信那份 MsgDict、而本机没有。";
+
+        if (lastDictId != 0)
+        {
+            warning << "压缩帧里写的字典编号是 " << lastDictId << "。";
+            if (unknownIdCount > 0)
+            {
+                // 微信有一批帧头里就是不写编号，这类说不出是第几号，单独提一句免得用户以为统计不准
+                warning << "另外还有 " << unknownIdCount << " 条的帧头里根本没写编号（同样需要字典）。";
+            }
+        }
+        else
+        {
+            warning << "这些帧的帧头里没写字典编号（微信有一批帧就是这样），但它们同样需要字典才能解开。";
+        }
+
+        warning << "把解密后的 MsgDict 放到 res/zstd/ 目录下（或用环境变量 WECHAT_ZSTD_DICT 指向该文件），再导出一次就能完整解开。";
 
         if (fragmentCount > 0)
         {
             // 压缩帧里"原样输出"的那部分字节（字面量）不依赖字典，我们已经把它们抠出来了，
             // 所以这部分消息虽然不完整，但至少能看到大概内容。
-            warning << "其中 " << fragmentCount << " 条至少还原出了明文片段（前缀里带 [Compressed content: ... plaintext fragments ...] 标记）；"
+            warning << "其中 " << fragmentCount << " 条至少还原出了明文片段（正文前缀是 \"" << WECHAT_COMPRESSED_FRAGMENT_MARKER << "\"，"
+                    << "后面的残片不代表完整原文，发送者昵称/头像会尽量按群成员补回来）；"
                     << "剩下 " << (GetMissingZstdDictCount() - fragmentCount) << " 条的明文被霍夫曼编码过、码表存在字典里，";
         }
         else
@@ -777,7 +797,7 @@ bool Exporter::runImpl()
             warning << "这些消息的明文被霍夫曼编码过、码表存在字典里，";
         }
 
-        warning << "缺字典时连片段都取不出来，内容只能是占位文案，群里这类消息的发送者也只会是占位名。";
+        warning << "缺字典时连片段都取不出来，内容只能是 \"" << WECHAT_COMPRESSED_UNAVAILABLE_TEXT << "\" 占位，这类消息的发送者也只能是占位名。";
         m_logger->write(warning.str());
     }
 
@@ -1315,6 +1335,9 @@ int Exporter::exportSession(const Friend& user, const MessageParser& msgParser, 
         const WXMSG rawMsg = msg;
         assetTvs.clear();
         WXMSG assetMsg = msg;
+        if (assetMsg.msgSvrId == 3345521924176616553 || assetMsg.msgSvrId == 4603027869624605596) {
+            printf("调试用");
+        }
         if (!msgParser.parse(assetMsg, session, assetTvs))
         {
             if (hasDebugLogs() && msgParser.hasError())

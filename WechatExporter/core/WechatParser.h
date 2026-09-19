@@ -28,8 +28,10 @@
 // 微信（WCDB）会把一部分消息体压缩后再存进 Chat_xxx 表，用的是 zstd，而且压缩时用了一份
 // "训练字典"。压缩帧头里记着这份字典的编号（DictID，实测 iOS 微信 8.0.x 的消息字典都是 5）。
 // 解压必须用同一份字典，否则 zstd 会直接报 `Dictionary mismatch`，内容永远解不出来。
-// 这些消息在导出的 JSON 里就会变成 "[Compressed content: decompress failed]"，
-// 连带群聊消息的发送者（content 开头的 wxid_xxx: 前缀）也拿不到，display_name / avatar_src 只能是空的。
+// 这些消息在导出的 JSON 里会变成"[内容不完整·缺微信压缩字典] ..."这类兜底文案
+// （文案定义在 WechatCompressedText.h）。虽然可以从压缩帧里抠出部分明文片段，
+// 但片段是残缺的，群聊发送者前缀（content 开头的 wxid_xxx:）也可能只抠出一半，
+// 需要再拿群成员表核对一次才能把 display_name / avatar_src 填对。
 //
 // 字典怎么来：微信 App 包里有一个 MsgDict.zstd，但它被 AES 加密过（密钥在 App 主二进制里），
 // 所以这里不去破解，只提供"加载"能力 —— 把解密后的字典文件放到下面任意一个位置即可生效：
@@ -50,11 +52,14 @@ bool HasWechatZstdDict(unsigned dictId);
 
 // 统计"因为没有字典而解不开"的消息：GetLastMissingZstdDictId 返回最近一次缺的编号（0 表示没缺过），
 // GetMissingZstdDictCount 返回累加的消息条数，GetFragmentRecoveredZstdCount 返回其中
-// "好歹抠出了明文片段"的条数（用于在日志里区分"只是内容不完整"和"完全看不到内容"）。
+// "好歹抠出了明文片段"的条数（用于在日志里区分"只是内容不完整"和"完全看不到内容"），
+// GetUnknownDictIdZstdMsgCount 返回其中"压缩帧里压根没写字典编号"的条数
+// （微信有一批帧就是不写编号，但仍然需要字典，这类说不出是第几号）。
 // 导出结束时用它们给用户一句明确的提示。
 unsigned GetLastMissingZstdDictId();
 size_t GetMissingZstdDictCount();
 size_t GetFragmentRecoveredZstdCount();
+size_t GetUnknownDictIdZstdMsgCount();
 void ResetMissingZstdDictStats();
 
 template<class T>

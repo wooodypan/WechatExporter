@@ -7,6 +7,8 @@
 //
 
 #include "WechatParser.h"
+// 缺字典时的兜底文案（标记 + 占位）统一定义在这里，MessageParser 那边解析时要用同一份约定
+#include "WechatCompressedText.h"
 #include <cstdio>
 #include <iostream>
 #include <fstream>
@@ -201,6 +203,7 @@ namespace
     std::atomic<unsigned> g_lastMissingDictId(0);    // 最近一次"帧里要求、本地却没有"的编号
     std::atomic<size_t> g_missingDictMsgCount(0);    // 因为缺字典而没解开的消息条数
     std::atomic<size_t> g_fragmentRecoveredMsgCount(0);  // 其中"至少抠出了明文片段"的条数
+    std::atomic<size_t> g_unknownDictIdMsgCount(0);      // 其中"帧里压根没写字典编号"的条数
 }
 
 bool LoadWechatZstdDict(const std::string& filePath, unsigned assumedDictId)
@@ -308,11 +311,17 @@ size_t GetFragmentRecoveredZstdCount()
     return g_fragmentRecoveredMsgCount.load();
 }
 
+size_t GetUnknownDictIdZstdMsgCount()
+{
+    return g_unknownDictIdMsgCount.load();
+}
+
 void ResetMissingZstdDictStats()
 {
     g_lastMissingDictId = 0;
     g_missingDictMsgCount = 0;
     g_fragmentRecoveredMsgCount = 0;
+    g_unknownDictIdMsgCount = 0;
 }
 
 // 粗判一段内容像不像"正常的微信消息"。用途：帧要求的字典没登记时，我们会拿别的字典去碰运气
@@ -403,10 +412,11 @@ static std::string decompressZstdWithDicts(const void* content, size_t size, uns
 {
     frameDictId = ZSTD_getDictID_fromFrame(content, size);
     exactMatch = false;
-    if (frameDictId == 0)
-    {
-        return "";
-    }
+
+    // 帧头里没写字典编号，**不代表这份数据没用字典**。
+    // 微信（WCDB）有一批消息的压缩帧就是不带 DictID 的（压缩时把"写编号"这个开关关了），
+    // 但正文照样要靠字典里的霍夫曼码表才解得开。所以编号为 0 时不能直接放弃，
+    // 应该拿已经登记过的字典挨个试一遍 —— 行为跟 libzstd 给 DDict 解压时"只看内容不看编号"是一致的。
 
     // 候选字典：先放帧里点名的那个，再放其它已经登记的（碰运气）
     std::vector<std::pair<ZSTD_DDict*, bool> > candidates;
@@ -488,12 +498,12 @@ static std::string decodeMessageContent(const void* content, size_t size, int co
                 looksLikePlainFragment(fragments))
             {
                 ++g_fragmentRecoveredMsgCount;
-                return "[Compressed content: WeChat zstd dictionary (DictID=" + std::to_string(frameDictId) +
-                       ") is not loaded, so only plaintext fragments could be recovered] " + fragments;
+                // 片段是从字典匹配的缝隙里抠出来的，可能带着"半个 UTF-8 汉字"，
+                // 直接写进 JSON 会让文件不是合法 UTF-8，所以先清洗一遍。
+                return std::string(WECHAT_COMPRESSED_FRAGMENT_MARKER) + sanitizeUtf8(fragments);
             }
 
-            return "[Compressed content: decompress failed: WeChat zstd dictionary (DictID=" +
-                   std::to_string(frameDictId) + ") is not loaded]";
+            return WECHAT_COMPRESSED_UNAVAILABLE_TEXT;
         }
 
         unsigned long long decompSize = ZSTD_getFrameContentSize(content, size);
@@ -551,16 +561,25 @@ static std::string decodeMessageContent(const void* content, size_t size, int co
         // 走到这里说明：帧里没点名要字典（或者字典其实有、但解压仍然失败）。
         // 同样先试试能不能抠出明文片段，抠不出来再给纯占位文案。
         {
+            // 帧里没写字典编号的失败，也要记进"缺字典"统计 —— 它多半还是缺字典
+            // （微信有一批帧就是不写编号），只是我们说不出是第几号。
+            if (0 == frameDictId)
+            {
+                ++g_missingDictMsgCount;
+                ++g_unknownDictIdMsgCount;
+            }
+
             std::string fragments;
             bool hasUnrecoverableLiterals = false;
             if (extractZstdLiteralFragments(content, size, fragments, hasUnrecoverableLiterals) &&
                 looksLikePlainFragment(fragments))
             {
-                return "[Compressed content: could not be decompressed, only plaintext fragments could be recovered] " + fragments;
+                ++g_fragmentRecoveredMsgCount;
+                return std::string(WECHAT_COMPRESSED_FRAGMENT_MARKER) + sanitizeUtf8(fragments);
             }
         }
 
-        return "[Compressed content: decompress failed]";
+        return WECHAT_COMPRESSED_UNAVAILABLE_TEXT;
     }
 
     return decodeBytes(raw, size);

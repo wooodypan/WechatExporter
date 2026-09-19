@@ -7,6 +7,8 @@
 //
 
 #include "MessageParser.h"
+// 缺字典的压缩消息在 text 里的标记约定，以及"从残片里补回被截断的发送者 ID"的工具函数
+#include "WechatCompressedText.h"
 #include <libxml/parser.h>
 #include <libxml/tree.h>
 #include <libxml/xpath.h>
@@ -21,10 +23,24 @@
 
 // 群聊里"别人发的消息"如果认不出发送者，就用这个名字兜底。
 // 什么时候会认不出来：消息体是被 zstd 字典压缩过的，而本机没有微信那份字典（MsgDict），
-// 这时 msg.content 里那句"[Compressed content: decompress failed...]"里当然抠不出 wxid 前缀。
+// 这时 msg.content 里那句占位文案（见 WechatCompressedText.h）里当然抠不出 wxid 前缀。
 // 留空字符串会让 HTML 头像/名字和导出的 JSON 字段都是空的，所以这里给个明确的占位。
 // 想换文案（比如英文 "Group member"）改这一行即可。
 #define UNKNOWN_CHATROOM_MEMBER "群成员"
+
+// 收集"有可能当群聊发送者"的 ID 列表，给 repairTruncatedSenderId 用。
+// 以这个群的成员表为主（正常情况就够了），再补上通讯录里的 wxid 兜底
+// （有些会话的成员表是空的，但 senderId 仍然能在通讯录里查到）。
+// 只在"要补救被截断的发送者"时才调用，这种情况很罕见，所以不缓存、每次现构造。
+static std::vector<std::string> collectKnownSenderIds(const Session& session, const Friends& friends)
+{
+    std::vector<std::string> ids = session.getMemberUsrNames();
+    for (std::map<std::string, std::string>::const_iterator it = friends.hashes.begin(); it != friends.hashes.end(); ++it)
+    {
+        ids.push_back(it->first);
+    }
+    return ids;
+}
 
 MessageParser::MessageParser(const ITunesDb& iTunesDb, const ITunesDb& iTunesDbShare, TaskManager& taskManager, Friends& friends, Friend myself, const ExportOption& options, const std::string& resPath, const std::string& outputPath, const ResManager& resManager) : m_iTunesDb(iTunesDb), m_iTunesDbShare(iTunesDbShare), m_resManager(resManager), m_taskManager(taskManager), m_friends(friends), m_myself(myself), m_options(options), m_resPath(resPath), m_outputPath(outputPath)
 {
@@ -51,7 +67,45 @@ bool MessageParser::parse(WXMSG& msg, const Session& session, std::vector<Templa
     std::string senderId = "";
     if (session.isChatroom() && msg.des != 0)
     {
-        splitChatroomSender(msg.content, senderId);
+        // 如果这条消息的正文是从"缺字典的压缩消息"里抠出来的残片，content 是"[标记] 残片"。
+        // 标记自己带空格和冒号，留着会让下面的前缀提取把整段标记当成发送者、直接判非法，
+        // 所以先剥掉 —— 解析完再挂回去（标记必须留着，否则用户会以为原文就长这样）。
+        const bool compressedPlaceholder = stripCompressedFragmentMarker(msg.content);
+
+        if (!splitChatroomSender(msg.content, senderId))
+        {
+            // 这里有两种可能：正常的非压缩消息（什么都不用做），
+            // 或者残片里连 ":\n" 都被字典吃掉了（换行、冒号都是高频片段，很容易抠不出来）。
+            // 后者再退一步：把开头那串"像 ID 的字符"当成被截断的发送者，去成员表里对回来。
+            if (compressedPlaceholder)
+            {
+                std::string rest;
+                const std::string candidate = takeLeadingSenderCandidate(msg.content, rest);
+                senderId = repairTruncatedSenderId(candidate, collectKnownSenderIds(session, m_friends));
+                if (!senderId.empty())
+                {
+                    msg.content = rest;   // 认出来了才把这段前缀从正文里去掉
+                }
+            }
+        }
+        else if (compressedPlaceholder)
+        {
+            // 残片自带完整前缀，但前缀里的 ID 可能被字典啃掉一截（最常见是少了开头的 "wxid_"，
+            // 因为 "wxid_" 存在字典里、不会出现在字面量里）。这样直接拿它查群成员表/通讯录
+            // 都会落空、被当成陌生人，白白丢掉了本来能认出来的昵称和头像。
+            const std::string repaired = repairTruncatedSenderId(senderId, collectKnownSenderIds(session, m_friends));
+            if (!repaired.empty())
+            {
+                senderId = repaired;
+            }
+        }
+
+        if (compressedPlaceholder)
+        {
+            // 正文重新拼成"[标记] 残片正文"：标记留着（让人看出这段内容不完整），
+            // 发送者前缀则从正文里去掉（否则前端会把微信 ID 当成消息内容显示出来）。
+            msg.content = std::string(WECHAT_COMPRESSED_FRAGMENT_MARKER) + msg.content;
+        }
     }
 
 #ifndef NDEBUG
