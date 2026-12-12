@@ -204,6 +204,14 @@ namespace
     std::atomic<size_t> g_missingDictMsgCount(0);    // 因为缺字典而没解开的消息条数
     std::atomic<size_t> g_fragmentRecoveredMsgCount(0);  // 其中"至少抠出了明文片段"的条数
     std::atomic<size_t> g_unknownDictIdMsgCount(0);      // 其中"帧里压根没写字典编号"的条数
+
+    // 下面这几项是"抠不出片段"时的细分类。分开统计的原因很实际：出路完全不同 ——
+    // 码表在块里的，只要愿意实现霍夫曼解码就能读出来；码表在字典里的，没有字典就是没戏。
+    std::atomic<size_t> g_huffmanInBlockMsgCount(0);     // 字面量是霍夫曼、码表就在块里（理论上可解）
+    std::atomic<size_t> g_huffmanInDictMsgCount(0);      // 字面量是霍夫曼、码表在字典里（必须有字典）
+    std::atomic<size_t> g_gluedFragmentMsgCount(0);      // 片段里夹着"复制指令"，也就是粘接处可能有断裂
+    std::atomic<size_t> g_recoveredBytes(0);             // 累计还原出的字节数
+    std::atomic<size_t> g_originalBytes(0);              // 这些消息在帧头里声明的原文总字节数
 }
 
 bool LoadWechatZstdDict(const std::string& filePath, unsigned assumedDictId)
@@ -316,12 +324,42 @@ size_t GetUnknownDictIdZstdMsgCount()
     return g_unknownDictIdMsgCount.load();
 }
 
+size_t GetHuffmanInBlockZstdMsgCount()
+{
+    return g_huffmanInBlockMsgCount.load();
+}
+
+size_t GetHuffmanInDictZstdMsgCount()
+{
+    return g_huffmanInDictMsgCount.load();
+}
+
+size_t GetGluedFragmentZstdCount()
+{
+    return g_gluedFragmentMsgCount.load();
+}
+
+size_t GetRecoveredZstdBytes()
+{
+    return g_recoveredBytes.load();
+}
+
+size_t GetOriginalZstdBytes()
+{
+    return g_originalBytes.load();
+}
+
 void ResetMissingZstdDictStats()
 {
     g_lastMissingDictId = 0;
     g_missingDictMsgCount = 0;
     g_fragmentRecoveredMsgCount = 0;
     g_unknownDictIdMsgCount = 0;
+    g_huffmanInBlockMsgCount = 0;
+    g_huffmanInDictMsgCount = 0;
+    g_gluedFragmentMsgCount = 0;
+    g_recoveredBytes = 0;
+    g_originalBytes = 0;
 }
 
 // 粗判一段内容像不像"正常的微信消息"。用途：帧要求的字典没登记时，我们会拿别的字典去碰运气
@@ -458,6 +496,61 @@ static std::string decompressZstdWithDicts(const void* content, size_t size, uns
 }
 
 
+// 拿不到字典时的兜底：把帧里"不依赖字典"的字面量抠出来当线索用。
+//
+// ⚠️ 有个很容易误会的地方：抠出来的字面量**不是连续的一整段原文**，而是被"复制指令"切开的
+// 好几段按顺序粘在一起（实测有片段的压缩消息条条如此）。所以**不能**把它当完整正文读 ——
+// 比如一条 URL 可能被粘成 "pydxapp.spdb.com.cAppApp.apk" 这种看着像乱码的样子。
+//
+// 唯一的例外：字面量总长恰好等于帧头声明的原文长度，说明这条消息的输出全在字面量里、
+// 压根没用上字典 —— 那就是**原文**，可以不加任何标记直接返回。
+static std::string recoverFragmentsWithoutDict(const void* content, size_t size)
+{
+    std::string fragments;
+    bool hasUnrecoverableLiterals = false;
+    ZstdLiteralRecoveryInfo info;
+    if (!extractZstdLiteralFragments(content, size, fragments, hasUnrecoverableLiterals, &info) ||
+        !looksLikePlainFragment(fragments))
+    {
+        // 一个字面量都拿不到。这时"码表在块里"还是"码表在字典里"决定了还有没有下一步可走，
+        // 所以分开统计：前者只要实现一遍霍夫曼解码就能读出来，后者必须有字典。
+        if (info.huffmanInBlockCount > 0)
+        {
+            ++g_huffmanInBlockMsgCount;
+        }
+        if (info.huffmanInDictCount > 0)
+        {
+            ++g_huffmanInDictMsgCount;
+        }
+        return WECHAT_COMPRESSED_UNAVAILABLE_TEXT;
+    }
+
+    ++g_fragmentRecoveredMsgCount;
+    const std::string clean = sanitizeUtf8(fragments);
+
+    const unsigned long long declared = ZSTD_getFrameContentSize(content, size);
+    const bool hasDeclared = (declared != ZSTD_CONTENTSIZE_ERROR &&
+                              declared != ZSTD_CONTENTSIZE_UNKNOWN && declared > 0);
+    if (hasDeclared)
+    {
+        g_originalBytes += static_cast<size_t>(declared);
+        g_recoveredBytes += static_cast<size_t>(declared < fragments.size() ? declared : fragments.size());
+    }
+
+    if (info.sequenceCount > 0)
+    {
+        // 有"复制指令"就说明字面量被切过，粘接处可能有断裂 —— 这个信息要能传到提示里去。
+        ++g_gluedFragmentMsgCount;
+    }
+
+    if (hasDeclared && !hasUnrecoverableLiterals && fragments.size() == static_cast<size_t>(declared))
+    {
+        return clean;   // 全在字面量里，等于完整还原，不该挂"内容不完整"的标记
+    }
+
+    return std::string(WECHAT_COMPRESSED_FRAGMENT_MARKER) + clean;
+}
+
 static std::string decodeMessageContent(const void* content, size_t size, int compressionType)
 {
     if (NULL == content || size == 0)
@@ -490,20 +583,8 @@ static std::string decodeMessageContent(const void* content, size_t size, int co
             ++g_missingDictMsgCount;
 
             // 字典指望不上时，退一步把「字面量」里的明文片段抠出来。
-            // Raw/RLE 字面量是原样输出的字节、不依赖字典，抠出来能看出这条消息大概在说什么，
-            // 比只丢一句"解压失败"有用得多。抠不出来（霍夫曼字面量）才走下面的纯占位文案。
-            std::string fragments;
-            bool hasUnrecoverableLiterals = false;
-            if (extractZstdLiteralFragments(content, size, fragments, hasUnrecoverableLiterals) &&
-                looksLikePlainFragment(fragments))
-            {
-                ++g_fragmentRecoveredMsgCount;
-                // 片段是从字典匹配的缝隙里抠出来的，可能带着"半个 UTF-8 汉字"，
-                // 直接写进 JSON 会让文件不是合法 UTF-8，所以先清洗一遍。
-                return std::string(WECHAT_COMPRESSED_FRAGMENT_MARKER) + sanitizeUtf8(fragments);
-            }
-
-            return WECHAT_COMPRESSED_UNAVAILABLE_TEXT;
+            // 细节（以及"片段不能当整句读"这个坑）见 recoverFragmentsWithoutDict。
+            return recoverFragmentsWithoutDict(content, size);
         }
 
         unsigned long long decompSize = ZSTD_getFrameContentSize(content, size);
@@ -560,26 +641,15 @@ static std::string decodeMessageContent(const void* content, size_t size, int co
 
         // 走到这里说明：帧里没点名要字典（或者字典其实有、但解压仍然失败）。
         // 同样先试试能不能抠出明文片段，抠不出来再给纯占位文案。
+        // 帧里没写字典编号的失败也要记进"缺字典"统计 —— 它多半还是缺字典
+        // （微信有一批帧就是不写编号），只是我们说不出是第几号。
+        if (0 == frameDictId)
         {
-            // 帧里没写字典编号的失败，也要记进"缺字典"统计 —— 它多半还是缺字典
-            // （微信有一批帧就是不写编号），只是我们说不出是第几号。
-            if (0 == frameDictId)
-            {
-                ++g_missingDictMsgCount;
-                ++g_unknownDictIdMsgCount;
-            }
-
-            std::string fragments;
-            bool hasUnrecoverableLiterals = false;
-            if (extractZstdLiteralFragments(content, size, fragments, hasUnrecoverableLiterals) &&
-                looksLikePlainFragment(fragments))
-            {
-                ++g_fragmentRecoveredMsgCount;
-                return std::string(WECHAT_COMPRESSED_FRAGMENT_MARKER) + sanitizeUtf8(fragments);
-            }
+            ++g_missingDictMsgCount;
+            ++g_unknownDictIdMsgCount;
         }
 
-        return WECHAT_COMPRESSED_UNAVAILABLE_TEXT;
+        return recoverFragmentsWithoutDict(content, size);
     }
 
     return decodeBytes(raw, size);

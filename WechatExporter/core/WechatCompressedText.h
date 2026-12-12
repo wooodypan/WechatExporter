@@ -33,14 +33,15 @@
 // 片段本身可能只是一句话的头尾，所以标记必须留着，让人一眼看出"这不是完整原文"。
 // 注意：标记里**不能有换行**，否则会干扰群聊发送者前缀的提取；也不要以 "[" 之外的东西开头，
 // 保持"一眼能看出是我们加的"这种观感。
-#define WECHAT_COMPRESSED_FRAGMENT_MARKER "[内容不完整·缺微信压缩字典] "
+#define WECHAT_COMPRESSED_FRAGMENT_MARKER "[内容不完整] "
 
 // 连片段都抠不出来（字面量被霍夫曼编码、码表存在字典里）：text 就是这个占位文案。
-#define WECHAT_COMPRESSED_UNAVAILABLE_TEXT "[内容无法还原·缺微信压缩字典]"
+#define WECHAT_COMPRESSED_UNAVAILABLE_TEXT "[内容无法还原]"
 
 // 把"片段"标记前缀剥掉。返回 true 表示 content 原本挂着这个标记（也就是说：这段文字是
 // **残缺**的残片，不一定是这条消息的完整原文），同时标记已经被删掉。
-// 整段"[内容无法还原·缺微信压缩字典]"占位文案不走这里 —— 它连残片都没有，没什么可解析的。
+// 整段"[内容无法还原]"（WECHAT_COMPRESSED_UNAVAILABLE_TEXT）占位文案不走这里 ——
+// 它连残片都没有，没什么可解析的。
 inline bool stripCompressedFragmentMarker(std::string& text)
 {
     const std::string marker = WECHAT_COMPRESSED_FRAGMENT_MARKER;
@@ -190,15 +191,25 @@ inline std::string takeLeadingSenderCandidate(const std::string& text, std::stri
 }
 
 // 拿"已知的成员 ID 列表"把一个可能被截断的发送者 ID 补回完整形态。
-// 三种尝试，可靠性从高到低：
+// 四种尝试，可靠性从高到低：
 //   1. 它本身就是完整 ID（残片运气好，把整串都抠出来了）；
 //   2. 给它补上最常见的 "wxid_" 前缀（微信个人号基本都是这个开头）；
-//   3. 它在成员列表里恰好是某个 ID 的子串 —— 兜住"截掉的不止 wxid_" 的情况。
-//      要求**唯一命中**：两个以上就不猜了，宁可按"发送者未知"处理，也不要认错人。
+//   3. 它是某个已知 ID 的一段 —— 兜住"截掉的不止 wxid_"的情况（实测最常见的就是这种：
+//      只剩 "sxnwqa0h8q0d"，真身是 "wxid_sxnwqa0h8q0d22"）；
+//   4. 某个已知 ID 是它的开头 —— 兜住反过来的情况：残片比真 ID 还长，
+//      因为残片是"若干不相邻片段拼起来的"，ID 后面可能直接粘着别的碎字符（见 ZstdLiteralRecovery.h）。
+// 3、4 都要求**唯一命中**：真的是两个不同的人撞上同一个片段就不猜了，宁可按"发送者未知"处理，
+// 也不要认错人。
 // 都失败返回空串。
 //
-// minSubstringLength：第 3 条的准入门槛。太短的残片（比如 "ab"）会跟一堆 ID 撞上，
-// 所以短于这个长度就不走第 3 条。
+// 【踩过的坑，别再改回去】knownIds 里同一个人出现两次是**正常现象**，不是异常：
+// 群成员表里有一个 "wxid_xxx"，通讯录里往往还有一个同样的 "wxid_xxx"，调用方是把两个来源
+// 首尾相接拼成一个 vector 传进来的。所以"命中两次"必须判成"命中的是同一个人"，
+// 只能拿 ID 是否**不同**来判断歧义；早先按"命中次数 > 1 就放弃"写，导致群里凡是你好友发的
+// 消息、只要残片被啃掉一截，就统统认不出发送者（显示成"群成员"+ 默认头像）。
+//
+// minSubstringLength：第 3、4 条的准入门槛。太短的残片（比如 "ab"）会跟一堆 ID 撞上，
+// 所以短于这个长度就不走包含匹配。
 inline std::string repairTruncatedSenderId(const std::string& fragment,
                                            const std::vector<std::string>& knownIds,
                                            size_t minSubstringLength = 6)
@@ -234,22 +245,52 @@ inline std::string repairTruncatedSenderId(const std::string& fragment,
         std::string uniqueMatch;
         for (size_t i = 0; i < knownIds.size(); ++i)
         {
-            if (knownIds[i].find(fragment) != std::string::npos)
+            if (knownIds[i].find(fragment) == std::string::npos)
             {
-                if (uniqueMatch.empty())
-                {
-                    uniqueMatch = knownIds[i];
-                }
-                else
-                {
-                    return "";  // 撞上不止一个成员，不猜
-                }
+                continue;
             }
+            if (uniqueMatch.empty())
+            {
+                uniqueMatch = knownIds[i];
+            }
+            else if (uniqueMatch != knownIds[i])
+            {
+                return "";  // 撞上的是两个**不同**的人，不猜
+            }
+            // 否则：同一个人被列了两次（群成员表 + 通讯录），不算歧义
         }
-        return uniqueMatch;
+        if (!uniqueMatch.empty())
+        {
+            return uniqueMatch;
+        }
     }
 
-    return "";
+    // 残片比真 ID 还长：真 ID 必须是残片的开头（残片是从正文开头截的，ID 一定在最前面）。
+    // 用"必须从头匹配"而不是"随便包含"，是为了压住误判 —— 否则残片里随便一段字符恰好
+    // 出现在某个 ID 中间就会被认成发送者。
+    std::string uniqueMatch;
+    for (size_t i = 0; i < knownIds.size(); ++i)
+    {
+        const std::string& id = knownIds[i];
+        if (id.size() < minSubstringLength || id.size() >= fragment.size())
+        {
+            continue;
+        }
+        if (fragment.compare(0, id.size(), id) != 0)
+        {
+            continue;
+        }
+        if (uniqueMatch.empty())
+        {
+            uniqueMatch = id;
+        }
+        else if (uniqueMatch != id)
+        {
+            return "";  // 有两个 ID 都能当这段残片的开头，不猜
+        }
+    }
+
+    return uniqueMatch;
 }
 
 #endif /* WechatExporter_WechatCompressedText_h */

@@ -763,6 +763,7 @@ bool Exporter::runImpl()
         const size_t fragmentCount = GetFragmentRecoveredZstdCount();
         const size_t unknownIdCount = GetUnknownDictIdZstdMsgCount();
         const unsigned lastDictId = GetLastMissingZstdDictId();
+        const size_t noFragmentCount = GetMissingZstdDictCount() - fragmentCount;
 
         std::ostringstream warning;
         warning << "有 " << GetMissingZstdDictCount() << " 条消息没能完整解压：微信把它们用 zstd + 自带字典压缩后存储，"
@@ -782,22 +783,51 @@ bool Exporter::runImpl()
             warning << "这些帧的帧头里没写字典编号（微信有一批帧就是这样），但它们同样需要字典才能解开。";
         }
 
-        warning << "把解密后的 MsgDict 放到 res/zstd/ 目录下（或用环境变量 WECHAT_ZSTD_DICT 指向该文件），再导出一次就能完整解开。";
-
         if (fragmentCount > 0)
         {
             // 压缩帧里"原样输出"的那部分字节（字面量）不依赖字典，我们已经把它们抠出来了，
             // 所以这部分消息虽然不完整，但至少能看到大概内容。
-            warning << "其中 " << fragmentCount << " 条至少还原出了明文片段（正文前缀是 \"" << WECHAT_COMPRESSED_FRAGMENT_MARKER << "\"，"
-                    << "后面的残片不代表完整原文，发送者昵称/头像会尽量按群成员补回来）；"
-                    << "剩下 " << (GetMissingZstdDictCount() - fragmentCount) << " 条的明文被霍夫曼编码过、码表存在字典里，";
-        }
-        else
-        {
-            warning << "这些消息的明文被霍夫曼编码过、码表存在字典里，";
+            const size_t recovered = GetRecoveredZstdBytes();
+            const size_t original = GetOriginalZstdBytes();
+            warning << "其中 " << fragmentCount << " 条至少还原出了明文片段（正文前缀是 \"" << WECHAT_COMPRESSED_FRAGMENT_MARKER << "\"";
+            if (original > 0)
+            {
+                warning << "，累计还原 " << recovered << " / " << original << " 字节，约 "
+                        << (recovered * 100 / original) << "%";
+            }
+            warning << "）。";
+
+            if (GetGluedFragmentZstdCount() > 0)
+            {
+                // 这句话很重要：字面量不是连续的一整段原文，而是被"去别处抄"的指令切开的好几段
+                // 粘在一起的。比如一条 URL 会被粘成 "pydxapp.spdb.com.cAppApp.apk" 那种样子。
+                // 不提醒的话用户会直接把残片当原文读，反而被误导。
+                warning << "注意：" << GetGluedFragmentZstdCount() << " 条的残片是【若干不相邻的片段拼起来的】"
+                        << "（压缩时那些'去别处抄 N 字节'的指令指向字典，抄不到），所以不能当一整句读，"
+                        << "中间可能有缺失。发送者昵称/头像会尽量按群成员表补回来。"
+                        << "这是硬边界：被抄走的那部分字节在本条数据里根本不存在（只有'去哪抄'的指令），"
+                        << "所以不管怎么改算法都补不回来 —— 唯一的办法是提供 MsgDict 字典。";
+            }
         }
 
-        warning << "缺字典时连片段都取不出来，内容只能是 \"" << WECHAT_COMPRESSED_UNAVAILABLE_TEXT << "\" 占位，这类消息的发送者也只能是占位名。";
+        if (noFragmentCount > 0)
+        {
+            // 一条都取不出来的情况，还要再分一层：决定"还有没有别的路可走"的是霍夫曼码表放在哪。
+            warning << "剩下 " << noFragmentCount << " 条一个字节都取不出来，原因是字面量被霍夫曼编码了。";
+            const size_t inBlock = GetHuffmanInBlockZstdMsgCount();
+            const size_t inDict = GetHuffmanInDictZstdMsgCount();
+            if (inBlock > 0)
+            {
+                warning << "其中 " << inBlock << " 条的码表就写在数据块里 —— 这条路上还有救，"
+                        << "只要在程序里自己实现一遍霍夫曼解码就能把内容读出来（同一条消息也可能两种都有）。";
+            }
+            if (inDict > 0)
+            {
+                warning << "另有 " << inDict << " 条的码表存在微信字典里，没有字典就彻底没办法。";
+            }
+        }
+
+        warning << "把解密后的 MsgDict 放到 res/zstd/ 目录下（或用环境变量 WECHAT_ZSTD_DICT 指向该文件），再导出一次就能完整解开。";
         m_logger->write(warning.str());
     }
 
@@ -1335,7 +1365,7 @@ int Exporter::exportSession(const Friend& user, const MessageParser& msgParser, 
         const WXMSG rawMsg = msg;
         assetTvs.clear();
         WXMSG assetMsg = msg;
-        if (assetMsg.msgSvrId == 3345521924176616553 || assetMsg.msgSvrId == 4603027869624605596) {
+        if (assetMsg.msgSvrId == 3345521924176616553 || assetMsg.msgSvrId == 4603027869624605596 || assetMsg.msgSvrId == 4425678268269394625) {
             printf("调试用");
         }
         if (!msgParser.parse(assetMsg, session, assetTvs))

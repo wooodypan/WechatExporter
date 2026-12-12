@@ -32,6 +32,9 @@
 // 以这个群的成员表为主（正常情况就够了），再补上通讯录里的 wxid 兜底
 // （有些会话的成员表是空的，但 senderId 仍然能在通讯录里查到）。
 // 只在"要补救被截断的发送者"时才调用，这种情况很罕见，所以不缓存、每次现构造。
+//
+// 注意：同一**个人**在这份列表里出现两次是正常的（他既在群成员表里，又在通讯录里），
+// 调用方 repairTruncatedSenderId 已经按"ID 不同才算歧义"处理了，这里不需要去重。
 static std::vector<std::string> collectKnownSenderIds(const Session& session, const Friends& friends)
 {
     std::vector<std::string> ids = session.getMemberUsrNames();

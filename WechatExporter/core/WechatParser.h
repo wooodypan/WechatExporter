@@ -28,8 +28,8 @@
 // 微信（WCDB）会把一部分消息体压缩后再存进 Chat_xxx 表，用的是 zstd，而且压缩时用了一份
 // "训练字典"。压缩帧头里记着这份字典的编号（DictID，实测 iOS 微信 8.0.x 的消息字典都是 5）。
 // 解压必须用同一份字典，否则 zstd 会直接报 `Dictionary mismatch`，内容永远解不出来。
-// 这些消息在导出的 JSON 里会变成"[内容不完整·缺微信压缩字典] ..."这类兜底文案
-// （文案定义在 WechatCompressedText.h）。虽然可以从压缩帧里抠出部分明文片段，
+// 这些消息在导出的 JSON 里会变成"[内容不完整] ..."这类兜底文案
+// （文案是 WechatCompressedText.h 里的宏，改文案只改那一处）。虽然可以从压缩帧里抠出部分明文片段，
 // 但片段是残缺的，群聊发送者前缀（content 开头的 wxid_xxx:）也可能只抠出一半，
 // 需要再拿群成员表核对一次才能把 display_name / avatar_src 填对。
 //
@@ -60,6 +60,24 @@ unsigned GetLastMissingZstdDictId();
 size_t GetMissingZstdDictCount();
 size_t GetFragmentRecoveredZstdCount();
 size_t GetUnknownDictIdZstdMsgCount();
+
+// ↓ 下面是"一个字面量都抠不到"时的细分类，用来告诉用户**还有没有别的路可走**。
+// 两者的差别是决定性的：
+//   码表在块里 —— 表就在数据里，只要自己实现一遍霍夫曼解码就能读出来（有救，只是活重）；
+//   码表在字典里 —— 表在微信字典里，没有字典就是彻底没戏。
+// 实测微信的消息绝大多数是后者，前者约占 2%。
+size_t GetHuffmanInBlockZstdMsgCount();
+size_t GetHuffmanInDictZstdMsgCount();
+
+// 抠出的片段里"夹着复制指令"的条数。夹着就说明字面量是被切开过的，
+// 粘接处可能断开（比如 URL 会被粘成 pydxapp.spdb.com.cAppApp.apk 这种样子），不能当整句读。
+size_t GetGluedFragmentZstdCount();
+
+// 还原度：累计还原出的字节数 / 这些消息在帧头里声明的原文总字节数。
+// 用来给用户一个"缺的规模有多大"的直观数字，判断值不值得去弄字典。
+size_t GetRecoveredZstdBytes();
+size_t GetOriginalZstdBytes();
+
 void ResetMissingZstdDictStats();
 
 template<class T>

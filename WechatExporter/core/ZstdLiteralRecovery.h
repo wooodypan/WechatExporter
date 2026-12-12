@@ -39,10 +39,42 @@ static const size_t kZstdSingleSegmentSizeSizes[4] = { 1, 2, 4, 8 };
 // 该位为 0 时（也就是帧里还带 Window_Descriptor），Frame_Content_Size 占几个字节
 static const size_t kZstdRegularSizeSizes[4] = { 0, 2, 4, 8 };
 
+// ==================== 一次提取的"体检报告" ====================
+// 光知道"抠出了多少字节"不够用，还得知道**为什么抠不出来**、以及**抠出来的东西能不能当整句读**。
+//
+// 三种霍夫曼的区别很关键，因为它们代表完全不同的出路：
+//   码表在块里(2) —— 表就在手边，只要愿意自己实现一遍霍夫曼解码就能读出来（有救，只是活重）
+//   码表在字典(3) —— 表在微信字典里，没有字典就彻底没戏（没救）
+// 实测微信的消息里绝大多数字面量属于第 3 种；第 2 种约占 2%。
+struct ZstdLiteralRecoveryInfo
+{
+    size_t rawBlockCount;            // 用"原样存"字面量的块数（这种能直接读）
+    size_t rleBlockCount;            // 用"单字节重复"字面量的块数（这种也能直接读）
+    size_t huffmanInBlockCount;      // 霍夫曼、码表在块里的块数 —— 理论上解得开
+    size_t huffmanInDictCount;       // 霍夫曼、码表在字典里的块数 —— 必须有字典
+    size_t sequenceCount;            // 序列（"去别处抄 N 字节"的指令）总条数
+
+    ZstdLiteralRecoveryInfo()
+    {
+        clear();
+    }
+
+    void clear()
+    {
+        rawBlockCount = 0;
+        rleBlockCount = 0;
+        huffmanInBlockCount = 0;
+        huffmanInDictCount = 0;
+        sequenceCount = 0;
+    }
+};
+
 // 从一个压缩块的开头读「字面量段」，把能直接当明文用的字节追加到 fragments 里。
 // hasUnrecoverableLiterals 用来告诉调用方"这个块的字面量被霍夫曼编码了，抠不出来"。
+// info 可选（传 NULL 就不统计），用来记录这个块属于哪一种情况。
 inline void readZstdLiteralFragments(const unsigned char* block, size_t blockSize,
-                                     std::string& fragments, bool& hasUnrecoverableLiterals)
+                                     std::string& fragments, bool& hasUnrecoverableLiterals,
+                                     ZstdLiteralRecoveryInfo* info)
 {
     if (blockSize < 1)
     {
@@ -58,7 +90,32 @@ inline void readZstdLiteralFragments(const unsigned char* block, size_t blockSiz
     if (literalsType > 1)
     {
         hasUnrecoverableLiterals = true;
+        if (NULL != info)
+        {
+            // 这里以前只用一句 hasUnrecoverableLiterals = true 就打发掉了，
+            // 但"码表在块里"和"码表在字典里"的出路完全不同，必须分开记。
+            if (2 == literalsType)
+            {
+                ++info->huffmanInBlockCount;
+            }
+            else
+            {
+                ++info->huffmanInDictCount;
+            }
+        }
         return;
+    }
+
+    if (NULL != info)
+    {
+        if (0 == literalsType)
+        {
+            ++info->rawBlockCount;
+        }
+        else
+        {
+            ++info->rleBlockCount;
+        }
     }
 
     // 长度字段有三种编码方式，同时决定头占几个字节：
@@ -113,11 +170,21 @@ inline void readZstdLiteralFragments(const unsigned char* block, size_t blockSiz
 
 // 扫一遍整帧，把所有能取到的明文片段按出现顺序拼起来。
 // 返回 true 表示至少取到了一些字节；hasUnrecoverableLiterals 表示"有部分字面量是霍夫曼编码、取不到"。
+// info 可选（传 NULL 就不统计）：想知道"到底为什么抠不出来"时传进来，看里面的分布。
+//
+// ⚠️ 拿到 fragments 之后**不要当成一整句原文读**：一个压缩块 = 「字面量 + 复制指令」交替，
+//    所以字面量其实是被"复制指令"切开的好几段，这里只是把它们按顺序粘在一起了。
+//    info->sequenceCount > 0 就说明确实存在复制指令，也就是说粘接处可能有断裂。
 inline bool extractZstdLiteralFragments(const void* content, size_t size,
-                                        std::string& fragments, bool& hasUnrecoverableLiterals)
+                                        std::string& fragments, bool& hasUnrecoverableLiterals,
+                                        ZstdLiteralRecoveryInfo* info = NULL)
 {
     fragments.clear();
     hasUnrecoverableLiterals = false;
+    if (NULL != info)
+    {
+        info->clear();
+    }
 
     // 正常微信消息的明文片段不可能这么大，纯粹是防御：别被畸形数据带着一直往后读
     const size_t kMaxFragmentBytes = 1 << 20;
@@ -188,7 +255,68 @@ inline bool extractZstdLiteralFragments(const void* content, size_t size,
         }
         else if (2 == blockType)
         {
-            readZstdLiteralFragments(data + pos, blockSize, fragments, hasUnrecoverableLiterals);
+            readZstdLiteralFragments(data + pos, blockSize, fragments, hasUnrecoverableLiterals, info);
+
+            // 顺手把"这块有几条复制指令"读出来。只有 Raw/RLE 字面量才知道字面量段占多少字节，
+            // 霍夫曼的字面量段长度字段是 10/14/18 位、还夹着霍夫曼表描述，算不准就不勉强。
+            if (NULL != info && blockSize >= 1)
+            {
+                const unsigned char lh = data[pos];
+                if ((lh & 0x03) <= 1)
+                {
+                    const unsigned sf = (lh >> 2) & 0x03;
+                    size_t headerSize = 1;
+                    size_t regeneratedSize = 0;
+                    if (0 == sf || 2 == sf)
+                    {
+                        regeneratedSize = lh >> 3;
+                    }
+                    else if (1 == sf)
+                    {
+                        headerSize = 2;
+                        if (blockSize >= 2)
+                        {
+                            regeneratedSize = ((static_cast<size_t>(data[pos]) |
+                                                (static_cast<size_t>(data[pos + 1]) << 8))) >> 4;
+                        }
+                    }
+                    else
+                    {
+                        headerSize = 3;
+                        if (blockSize >= 3)
+                        {
+                            regeneratedSize = ((static_cast<size_t>(data[pos]) |
+                                                (static_cast<size_t>(data[pos + 1]) << 8) |
+                                                (static_cast<size_t>(data[pos + 2]) << 16))) >> 4;
+                        }
+                    }
+
+                    const size_t payload = (0 == (lh & 0x03)) ? regeneratedSize : 1;   // RLE 只存 1 字节
+                    const size_t seqPos = pos + headerSize + payload;
+                    if (seqPos < size)
+                    {
+                        // 序列段的第一个字节就是条数：0 表示"后面 2 字节才是条数"，
+                        // 小于 128 就表示它自己，否则要用 (值-128)*256 + 下一字节。
+                        const unsigned b0 = data[seqPos];
+                        if (0 == b0)
+                        {
+                            if (seqPos + 2 < size)
+                            {
+                                info->sequenceCount += static_cast<size_t>(data[seqPos + 1]) |
+                                                       (static_cast<size_t>(data[seqPos + 2]) << 8);
+                            }
+                        }
+                        else if (b0 < 128)
+                        {
+                            info->sequenceCount += b0;
+                        }
+                        else if (seqPos + 1 < size)
+                        {
+                            info->sequenceCount += ((static_cast<size_t>(b0) - 128) << 8) + data[seqPos + 1];
+                        }
+                    }
+                }
+            }
         }
         else
         {
