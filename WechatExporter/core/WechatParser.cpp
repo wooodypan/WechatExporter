@@ -252,10 +252,21 @@ bool LoadWechatZstdDict(const std::string& filePath, unsigned assumedDictId)
         }
     }
 
+    // 走到这里说明是按"裸字典"收下的：任何 >=8 字节的文件都能这么加载成功，
+    // 包括目录里混进来的 README.md 这种文本文件（实测踩过：它被当成 5 号裸字典，
+    // 顶掉了真字典，导致全部压缩消息报 Dictionary mismatch）。
+    // 所以裸字典不允许顶替已经登记的标准字典（带字典头、DictID 非 0 的那种）。
+    bool rawFallback = (0 == ZSTD_getDictID_fromDDict(ddict));
+
     std::lock_guard<std::mutex> guard(g_zstdDictsMutex);
     std::map<unsigned, ZSTD_DDict*>::iterator it = g_zstdDicts.find(dictId);
     if (it != g_zstdDicts.end())
     {
+        if (rawFallback && 0 != ZSTD_getDictID_fromDDict(it->second))
+        {
+            ZSTD_freeDDict(ddict);
+            return false;
+        }
         ZSTD_freeDDict(it->second);
         it->second = ddict;
     }

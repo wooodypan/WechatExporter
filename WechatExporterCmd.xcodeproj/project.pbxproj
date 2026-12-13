@@ -134,13 +134,13 @@
 		3410717D27D1AFD900CAC805 /* Utils_thread.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = Utils_thread.cpp; path = WechatExporter/core/Utils_thread.cpp; sourceTree = SOURCE_ROOT; };
 		3410719727D1B01700CAC805 /* libcurl.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libcurl.tbd; path = usr/lib/libcurl.tbd; sourceTree = SDKROOT; };
 		3410719B27D1B04A00CAC805 /* libxml2.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libxml2.tbd; path = usr/lib/libxml2.tbd; sourceTree = SDKROOT; };
-		3410719E27D1B18F00CAC805 /* libmp3lame.0.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libmp3lame.0.dylib; path = "releases/windows-libs/x64/rel/cmd/libmp3lame.0.dylib"; sourceTree = "<group>"; };
-		3410719F27D1B18F00CAC805 /* libusbmuxd-2.0.6.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = "libusbmuxd-2.0.6.dylib"; path = "releases/windows-libs/x64/rel/cmd/libusbmuxd-2.0.6.dylib"; sourceTree = "<group>"; };
-		341071A027D1B18F00CAC805 /* libimobiledevice-1.0.6.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = "libimobiledevice-1.0.6.dylib"; path = "releases/windows-libs/x64/rel/cmd/libimobiledevice-1.0.6.dylib"; sourceTree = "<group>"; };
-		341071A127D1B18F00CAC805 /* libplist-2.0.3.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = "libplist-2.0.3.dylib"; path = "releases/windows-libs/x64/rel/cmd/libplist-2.0.3.dylib"; sourceTree = "<group>"; };
-		341071A227D1B18F00CAC805 /* libssl.1.1.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libssl.1.1.dylib; path = "releases/windows-libs/x64/rel/cmd/libssl.1.1.dylib"; sourceTree = "<group>"; };
-		341071A327D1B18F00CAC805 /* libimobiledevice-glue-1.0.0.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = "libimobiledevice-glue-1.0.0.dylib"; path = "releases/windows-libs/x64/rel/cmd/libimobiledevice-glue-1.0.0.dylib"; sourceTree = "<group>"; };
-		341071A427D1B18F00CAC805 /* libcrypto.1.1.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libcrypto.1.1.dylib; path = "releases/windows-libs/x64/rel/cmd/libcrypto.1.1.dylib"; sourceTree = "<group>"; };
+		3410719E27D1B18F00CAC805 /* libmp3lame.0.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libmp3lame.0.dylib; path = "releases/windows-libs/x64/rel/bin/libmp3lame.0.dylib"; sourceTree = "<group>"; };
+		3410719F27D1B18F00CAC805 /* libusbmuxd-2.0.6.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = "libusbmuxd-2.0.6.dylib"; path = "releases/windows-libs/x64/rel/bin/libusbmuxd-2.0.6.dylib"; sourceTree = "<group>"; };
+		341071A027D1B18F00CAC805 /* libimobiledevice-1.0.6.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = "libimobiledevice-1.0.6.dylib"; path = "releases/windows-libs/x64/rel/bin/libimobiledevice-1.0.6.dylib"; sourceTree = "<group>"; };
+		341071A127D1B18F00CAC805 /* libplist-2.0.3.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = "libplist-2.0.3.dylib"; path = "releases/windows-libs/x64/rel/bin/libplist-2.0.3.dylib"; sourceTree = "<group>"; };
+		341071A227D1B18F00CAC805 /* libssl.1.1.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libssl.1.1.dylib; path = "releases/windows-libs/x64/rel/bin/libssl.1.1.dylib"; sourceTree = "<group>"; };
+		341071A327D1B18F00CAC805 /* libimobiledevice-glue-1.0.0.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = "libimobiledevice-glue-1.0.0.dylib"; path = "releases/windows-libs/x64/rel/bin/libimobiledevice-glue-1.0.0.dylib"; sourceTree = "<group>"; };
+		341071A427D1B18F00CAC805 /* libcrypto.1.1.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libcrypto.1.1.dylib; path = "releases/windows-libs/x64/rel/bin/libcrypto.1.1.dylib"; sourceTree = "<group>"; };
 		341071B427D1B19600CAC805 /* libz.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libz.tbd; path = usr/lib/libz.tbd; sourceTree = SDKROOT; };
 		341071B527D1B1A300CAC805 /* libiconv.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libiconv.tbd; path = usr/lib/libiconv.tbd; sourceTree = SDKROOT; };
 		341071C227D1B56800CAC805 /* LICENSES */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = LICENSES; path = WechatExporter/LICENSES; sourceTree = SOURCE_ROOT; };
@@ -364,7 +364,7 @@
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
-				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
 				CLANG_CXX_LIBRARY = "libc++";
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
@@ -409,7 +409,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				MACOSX_DEPLOYMENT_TARGET = 10.10;
+				MACOSX_DEPLOYMENT_TARGET = 11.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -423,7 +423,7 @@
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
-				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
 				CLANG_CXX_LIBRARY = "libc++";
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
@@ -462,7 +462,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				MACOSX_DEPLOYMENT_TARGET = 10.10;
+				MACOSX_DEPLOYMENT_TARGET = 11.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = macosx;
@@ -475,13 +475,13 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = L848BW5698;
-				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_HARDENED_RUNTIME = NO;
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"DEBUG=1",
 					"$(inherited)",
 				);
 				HEADER_SEARCH_PATHS = (
-					/usr/local/include/,
+					/opt/homebrew/include/,
 					"${SDKROOT}/usr/include/libxml2/",
 					"releases/windows-libs/include",
 				);
@@ -491,12 +491,23 @@
 				);
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
-					"$(PROJECT_DIR)/releases/windows-libs/x64/rel/cmd",
+					"$(PROJECT_DIR)/releases/windows-libs/x64/rel/bin",
+					/opt/homebrew/lib,
 				);
-				MACOSX_DEPLOYMENT_TARGET = 10.10;
+				MACOSX_DEPLOYMENT_TARGET = 11.0;
 				OTHER_LDFLAGS = (
-					"-L/usr/local/lib",
-					"-lprotobufd",
+					"-L/opt/homebrew/lib",
+					"-lprotobuf",
+					"-labsl_strings",
+					"-labsl_log_internal_message",
+					"-labsl_log_internal_check_op",
+					"-labsl_log_internal_conditions",
+					"-labsl_log_internal_nullguard",
+					"-labsl_log_globals",
+					"-labsl_log_initialize",
+					"-labsl_log_internal_globals",
+					"-labsl_log_internal_log_sink_set",
+					"-labsl_log_sink",
 					"-ljsoncpp",
 					"-lSKP_SILK_SDK",
 					"-lopencore-amrnb",
@@ -513,10 +524,10 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = L848BW5698;
-				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_HARDENED_RUNTIME = NO;
 				GCC_PREPROCESSOR_DEFINITIONS = "NDEBUG=1";
 				HEADER_SEARCH_PATHS = (
-					/usr/local/include/,
+					/opt/homebrew/include/,
 					"${SDKROOT}/usr/include/libxml2/",
 					"releases/windows-libs/include",
 				);
@@ -526,13 +537,24 @@
 				);
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
-					"$(PROJECT_DIR)/releases/windows-libs/x64/rel/cmd",
+					"$(PROJECT_DIR)/releases/windows-libs/x64/rel/bin",
+					/opt/homebrew/lib,
 				);
-				MACOSX_DEPLOYMENT_TARGET = 10.10;
+				MACOSX_DEPLOYMENT_TARGET = 11.0;
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_LDFLAGS = (
-					"-L/usr/local/lib",
+					"-L/opt/homebrew/lib",
 					"-lprotobuf",
+					"-labsl_strings",
+					"-labsl_log_internal_message",
+					"-labsl_log_internal_check_op",
+					"-labsl_log_internal_conditions",
+					"-labsl_log_internal_nullguard",
+					"-labsl_log_globals",
+					"-labsl_log_initialize",
+					"-labsl_log_internal_globals",
+					"-labsl_log_internal_log_sink_set",
+					"-labsl_log_sink",
 					"-ljsoncpp",
 					"-lSKP_SILK_SDK",
 					"-lopencore-amrnb",
