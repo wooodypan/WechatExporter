@@ -87,6 +87,21 @@ int main(int argc, const char * argv[]) {
         {
             sessions.push_back(parseArgumentwithQuato(equals_pos + 1));
         }
+        else if (name == "--format")
+        {
+            if (strcmp("text", equals_pos + 1) == 0)
+            {
+                outputFormat = OUTPUT_FORMAT_TEXT;
+            }
+            else if (strcmp("json", equals_pos + 1) == 0)
+            {
+                outputFormat = OUTPUT_FORMAT_JSON;
+            }
+            else
+            {
+                outputFormat = OUTPUT_FORMAT_HTML;
+            }
+        }
         else if (name == "--asyncloading")
         {
             if (strcmp("sync", equals_pos + 1) == 0)

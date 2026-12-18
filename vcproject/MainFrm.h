@@ -42,7 +42,7 @@ public:
 		COMMAND_ID_HANDLER(ID_FILE_EXP_ITUNES, OnExportITunes)
 		COMMAND_ID_HANDLER(ID_FILE_DBG_LOGS, OnOutputDbgLogs)
 		COMMAND_ID_HANDLER(ID_FILE_OPEN_FOLDER, OnOpenFolder)
-		COMMAND_RANGE_HANDLER(ID_FORMAT_HTML, ID_FORMAT_PDF, OnOutputFormat)
+		COMMAND_RANGE_HANDLER(ID_FORMAT_HTML, ID_FORMAT_JSON, OnOutputFormat)
 		COMMAND_ID_HANDLER(ID_OPT_DESC_ORDER, OnDescOrder)
 		COMMAND_ID_HANDLER(ID_OPT_DL_EMOJI, OnDownloadingEmoji)
 		COMMAND_ID_HANDLER(ID_OPT_LM_ONSCROLL, OnAsyncLoading)
@@ -85,7 +85,7 @@ public:
 
 		CMenuHandle subMenuFormat = menu.GetSubMenu(1);
 		UINT outputFormat = AppConfiguration::GetOutputFormat();
-		subMenuFormat.CheckMenuRadioItem(ID_FORMAT_HTML, ID_FORMAT_PDF, ID_FORMAT_HTML + outputFormat, MF_BYCOMMAND | MFT_RADIOCHECK);
+		subMenuFormat.CheckMenuRadioItem(ID_FORMAT_HTML, ID_FORMAT_JSON, ID_FORMAT_HTML + outputFormat, MF_BYCOMMAND | MFT_RADIOCHECK);
 
 		CMenuHandle subMenuOptions = menu.GetSubMenu(2);
 		subMenuOptions.CheckMenuItem(ID_OPT_DESC_ORDER, MF_BYCOMMAND | (AppConfiguration::GetDescOrder() ? MF_CHECKED : MF_UNCHECKED));
@@ -128,6 +128,7 @@ public:
 		subMenuFormat.EnableMenuItem(ID_FORMAT_HTML, MF_BYCOMMAND | (enabled ? MF_ENABLED : MF_DISABLED));
 		subMenuFormat.EnableMenuItem(ID_FORMAT_TEXT, MF_BYCOMMAND | (enabled ? MF_ENABLED : MF_DISABLED));
 		subMenuFormat.EnableMenuItem(ID_FORMAT_PDF, MF_BYCOMMAND | ((enabled && m_pdfSupported) ? MF_ENABLED : MF_DISABLED));
+		subMenuFormat.EnableMenuItem(ID_FORMAT_JSON, MF_BYCOMMAND | (enabled ? MF_ENABLED : MF_DISABLED));
 
 		CMenuHandle subMenuOptions = menu.GetSubMenu(2);
 		subMenuOptions.EnableMenuItem(ID_OPT_DESC_ORDER, MF_BYCOMMAND | (enabled ? MF_ENABLED : MF_DISABLED));
@@ -203,7 +204,7 @@ public:
 	{
 		CMenuHandle menu = GetMenu();
 		CMenuHandle subMenuFormat = menu.GetSubMenu(1);
-		subMenuFormat.CheckMenuRadioItem(ID_FORMAT_HTML, ID_FORMAT_PDF, wID, MF_BYCOMMAND | MFT_RADIOCHECK);
+		subMenuFormat.CheckMenuRadioItem(ID_FORMAT_HTML, ID_FORMAT_JSON, wID, MF_BYCOMMAND | MFT_RADIOCHECK);
 		UINT outputFormat = wID - ID_FORMAT_HTML;
 		AppConfiguration::SetOutputFormat(outputFormat);
 

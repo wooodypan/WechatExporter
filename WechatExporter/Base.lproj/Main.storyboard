@@ -91,6 +91,12 @@
                                                 <action selector="formatMenuItemClick:" target="Voe-Tx-rLC" id="g68-A8-wGQ"/>
                                             </connections>
                                         </menuItem>
+                                        <menuItem title="JSON" identifier="jsonMode" id="zTk-d8-6zP">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="formatMenuItemClick:" target="Voe-Tx-rLC" id="X8W-Wc-K3A"/>
+                                            </connections>
+                                        </menuItem>
                                     </items>
                                 </menu>
                             </menuItem>

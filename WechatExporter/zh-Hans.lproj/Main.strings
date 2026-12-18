@@ -135,7 +135,7 @@
 "uG2-8c-wjP.title" = "选项";
 
 /* Class = "NSMenu"; title = "WechatExporter"; ObjectID = "uQy-DD-JDr"; */
-"uQy-DD-JDr.title" = "WechatExporter";
+"uQy-DD-JDr.title" = "WechatExporterJSON";
 
 /* Class = "NSTextFieldCell"; title = "Output Directory:"; ObjectID = "uh4-ix-NCq"; */
 "uh4-ix-NCq.title" = "输出目录：";

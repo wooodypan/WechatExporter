@@ -344,6 +344,10 @@ uint64_t AppConfiguration::BuildOptions()
 	{
 		options.setPdfMode();
 	}
+	if (GetOutputFormat() == OUTPUT_FORMAT_JSON)
+	{
+		options.setJsonMode();
+	}
 
 	options.setOrder(!GetDescOrder());
 

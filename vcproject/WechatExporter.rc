@@ -41,6 +41,7 @@ BEGIN
         MENUITEM "HTML",                        ID_FORMAT_HTML
         MENUITEM "文本",                          ID_FORMAT_TEXT
         MENUITEM "PDF",                         ID_FORMAT_PDF
+        MENUITEM "JSON",                        ID_FORMAT_JSON
     END
     POPUP "选项(&O)"
     BEGIN
@@ -281,6 +282,7 @@ BEGIN
         MENUITEM "HTML",                        ID_FORMAT_HTML
         MENUITEM "Text",                        ID_FORMAT_TEXT
         MENUITEM "PDF",                         ID_FORMAT_PDF
+        MENUITEM "JSON",                        ID_FORMAT_JSON
     END
     POPUP "&Options"
     BEGIN

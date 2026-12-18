@@ -65,6 +65,11 @@
     return [self getOutputFormat] == OUTPUT_FORMAT_PDF;
 }
 
++ (BOOL)isJsonMode
+{
+    return [self getOutputFormat] == OUTPUT_FORMAT_JSON;
+}
+
 + (void)setOutputFormat:(NSInteger)outputFormat
 {
     [[NSUserDefaults standardUserDefaults] setInteger:outputFormat forKey:@"OutputFormat"];
@@ -322,6 +327,10 @@
     if ([AppConfiguration isPdfMode])
     {
         options.setPdfMode();
+    }
+    if ([AppConfiguration isJsonMode])
+    {
+        options.setJsonMode();
     }
     
     options.setOrder(![AppConfiguration getDescOrder]);

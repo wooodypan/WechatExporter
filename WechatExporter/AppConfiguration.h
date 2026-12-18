@@ -16,6 +16,7 @@ typedef NS_ENUM(NSInteger, OUTPUT_FORMAT)
     OUTPUT_FORMAT_HTML = 0,
     OUTPUT_FORMAT_TEXT,
     OUTPUT_FORMAT_PDF,
+    OUTPUT_FORMAT_JSON,
     OUTPUT_FORMAT_LAST
 };
 
@@ -28,6 +29,7 @@ typedef NS_ENUM(NSInteger, OUTPUT_FORMAT)
 + (BOOL)isHtmlMode;
 + (BOOL)isTextMode;
 + (BOOL)isPdfMode;
++ (BOOL)isJsonMode;
 + (void)setOutputFormat:(NSInteger)outputFormat;
 + (void)setSavingInSession:(BOOL)savingInSession;
 + (BOOL)getSavingInSession;

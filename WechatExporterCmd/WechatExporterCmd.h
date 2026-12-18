@@ -26,6 +26,7 @@
 
 #define OUTPUT_FORMAT_HTML      0
 #define OUTPUT_FORMAT_TEXT      1
+#define OUTPUT_FORMAT_JSON      2
 
 #define HTML_OPTION_SYNC        0
 #define HTML_OPTION_ONSCROLL    1
@@ -42,7 +43,7 @@ void printHelp(const char *executableName)
              "Export Wechat chat history based on the options given:\n"
              "  --backup=PATH       Specify the directory of iTunes Backup\n"
              "  --output=PATH       Specify the directory in that Wechat chat history will be exported.\n"
-             "  --format=FORMAT     FORMAT may be one of 'html', 'text'. 'html' is default.\n"
+             "  --format=FORMAT     FORMAT may be one of 'html', 'text', 'json'. 'html' is default.\n"
              "  --account=ACCOUNT   Specify the WeChat account which will be exported.\n"
              "  --session=SESSION   Friend name or chat group name which will be exported. May be specified multiple times\n"
              "                      If no session is specified, all sessions of the account will be exported.\n"
@@ -91,14 +92,20 @@ int exportSessions(const std::string& languageCode, Logger* logger, const std::s
         exp.setExtName("txt");
         exp.setTemplatesName("templates_txt");
     }
+    else if (outputFormat == OUTPUT_FORMAT_JSON)
+    {
+        // JSON 不走模板渲染，只需要把会话结果写成 index.json。
+        options.setJsonMode();
+        exp.setExtName("json");
+    }
     else
     {
         exp.setExtName("html");
         exp.setTemplatesName("templates");
         if (asyncLoading == HTML_OPTION_SYNC)
         {
-            options.setTextMode();
-            // exp.setSyncLoading();
+            // sync 的意思是 HTML 同步加载，不是文本模式。
+            options.setSyncLoading();
         }
         else
         {
