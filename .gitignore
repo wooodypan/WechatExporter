@@ -428,3 +428,8 @@ MigrationBackup/
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
 
+/silk
+wechat-export-macos-main
+WechatExporter-backup
+6a62ab3c4346bf87a354a9adb7bf840c96801472
+build
