@@ -161,17 +161,11 @@ std::string getExecutableDir()
 
 std::string getCurrentLanguageCode()
 {
-    std::locale loc = std::locale("");
-    
-    std::string name = loc.name();
-    return loc.name();
-    
-    // NSString *preferredLanguage = [[NSLocale preferredLanguages] objectAtIndex:0];
-    // if ([preferredLanguage hasPrefix:@"zh-Hans"])
-    {
-        // preferredLanguage = @"zh-Hans";
-    }
-    
-    // return preferredLanguage;
+    // res/ 下只有 en.txt 和 zh-Hans.txt 两种语言文件，而 std::locale("") 在 macOS 上
+    // 返回的是 "C" / "en_US.UTF-8" 这类名字，直接拿去找文件必然失败，所以在这里映射。
+    std::string name = std::locale("").name();
+    if (name.compare(0, 2, "zh") == 0)
+        return "zh-Hans";
+    return "en";
 }
 

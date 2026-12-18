@@ -223,7 +223,8 @@ public:
     
     bool isAsyncLoading() const
     {
-        return (m_options | EO_ASYNC_MASK) != 0;
+        // 这里必须用按位与判断，否则只要掩码不为 0，结果就几乎总是 true。
+        return (m_options & EO_ASYNC_MASK) != 0;
     }
     
     void setSyncLoading()
