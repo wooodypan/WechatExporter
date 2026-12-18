@@ -15,6 +15,8 @@
 #endif
 #include "TaskManager.h"
 #include "WechatParser.h"
+// 缺字典时的兜底文案（标记 / 占位）定义在这里，导出结束的提示里要原样引用，避免两边写岔
+#include "WechatCompressedText.h"
 #include "ExportContext.h"
 #ifdef _WIN32
 #include <winsock.h>
@@ -46,6 +48,24 @@ Exporter::Exporter(const std::string& workDir, const std::string& backup, const 
     m_extName = "html";
     m_templatesName = "templates";
     m_exportContext = NULL;
+
+    // 字典压缩的消息（WCDB + zstd，帧里带 DictID）只有拿到微信那份字典才能解开，
+    // 微信官方不提供，所以这里支持几种"用户把解密后的字典丢进来就能用"的方式：
+    //   1) 环境变量 WECHAT_ZSTD_DICT 指向字典文件
+    //   2) <工作目录>/res/zstd/  （推荐，改完代码/重新打包都不会丢）
+    //   3) <工作目录>/zstd/ 和 <工作目录>/dict/
+    ResetMissingZstdDictStats();
+    const char* dictPath = getenv("WECHAT_ZSTD_DICT");
+    if (dictPath != NULL && dictPath[0] != '\0')
+    {
+        LoadWechatZstdDict(dictPath);
+    }
+
+    const char* dictDirs[] = { "res/zstd", "res/Zstd", "zstd", "dict" };
+    for (size_t i = 0; i < sizeof(dictDirs) / sizeof(dictDirs[0]); ++i)
+    {
+        LoadWechatZstdDictsFromDirectory(combinePath(workDir, dictDirs[i]));
+    }
 }
 
 Exporter::~Exporter()
@@ -290,6 +310,28 @@ bool Exporter::runImpl()
 
     m_logger->write(formatString(m_resManager.getLocaleString("iTunes Backup: %s"), m_backup.c_str()));
 
+    // 先报告字典加载情况：群聊里"别人发的"图片/表情/链接等消息是被 zstd + 微信自带字典压缩存的，
+    // 没有那份字典就解不开。把手上已有的字典编号打出来，方便排查为什么有些消息是空的。
+    std::vector<unsigned> loadedDictIds = GetLoadedWechatZstdDictIds();
+    if (loadedDictIds.empty())
+    {
+        m_logger->debug("No WeChat zstd dictionary loaded. Dictionary-compressed messages cannot be decompressed.");
+    }
+    else
+    {
+        std::ostringstream dictIdStream;
+        for (size_t i = 0; i < loadedDictIds.size(); ++i)
+        {
+            if (i > 0)
+            {
+                dictIdStream << ", ";
+            }
+            dictIdStream << loadedDictIds[i];
+        }
+        m_logger->debug("WeChat zstd dictionary loaded: DictID " + dictIdStream.str());
+    }
+
+
     if (!loadITunes())
     {
         m_logger->write(formatString(m_resManager.getLocaleString("Failed to parse the backup data of iTunes in the directory: %s"), m_backup.c_str()));
@@ -413,6 +455,82 @@ bool Exporter::runImpl()
     time_t endTime = 0;
     std::time(&endTime);
     int seconds = static_cast<int>(difftime(endTime, startTime));
+
+    // 如果有消息因为"缺微信的 zstd 字典"而解不开，这里给一句明确的交代。
+    // 否则用户只会看到一堆"内容不完整/内容无法还原"的占位文案，不知道病根在哪。
+    if (GetMissingZstdDictCount() > 0)
+    {
+        const size_t fragmentCount = GetFragmentRecoveredZstdCount();
+        const size_t unknownIdCount = GetUnknownDictIdZstdMsgCount();
+        const unsigned lastDictId = GetLastMissingZstdDictId();
+        const size_t noFragmentCount = GetMissingZstdDictCount() - fragmentCount;
+
+        std::ostringstream warning;
+        warning << "有 " << GetMissingZstdDictCount() << " 条消息没能完整解压：微信把它们用 zstd + 自带字典压缩后存储，"
+                << "解压时必须用微信那份 MsgDict、而本机没有。";
+
+        if (lastDictId != 0)
+        {
+            warning << "压缩帧里写的字典编号是 " << lastDictId << "。";
+            if (unknownIdCount > 0)
+            {
+                // 微信有一批帧头里就是不写编号，这类说不出是第几号，单独提一句免得用户以为统计不准
+                warning << "另外还有 " << unknownIdCount << " 条的帧头里根本没写编号（同样需要字典）。";
+            }
+        }
+        else
+        {
+            warning << "这些帧的帧头里没写字典编号（微信有一批帧就是这样），但它们同样需要字典才能解开。";
+        }
+
+        if (fragmentCount > 0)
+        {
+            // 压缩帧里"原样输出"的那部分字节（字面量）不依赖字典，我们已经把它们抠出来了，
+            // 所以这部分消息虽然不完整，但至少能看到大概内容。
+            const size_t recovered = GetRecoveredZstdBytes();
+            const size_t original = GetOriginalZstdBytes();
+            warning << "其中 " << fragmentCount << " 条至少还原出了明文片段（正文前缀是 \"" << WECHAT_COMPRESSED_FRAGMENT_MARKER << "\"";
+            if (original > 0)
+            {
+                warning << "，累计还原 " << recovered << " / " << original << " 字节，约 "
+                        << (recovered * 100 / original) << "%";
+            }
+            warning << "）。";
+
+            if (GetGluedFragmentZstdCount() > 0)
+            {
+                // 这句话很重要：字面量不是连续的一整段原文，而是被"去别处抄"的指令切开的好几段
+                // 粘在一起的。比如一条 URL 会被粘成 "pydxapp.spdb.com.cAppApp.apk" 那种样子。
+                // 不提醒的话用户会直接把残片当原文读，反而被误导。
+                warning << "注意：" << GetGluedFragmentZstdCount() << " 条的残片是【若干不相邻的片段拼起来的】"
+                        << "（压缩时那些'去别处抄 N 字节'的指令指向字典，抄不到），所以不能当一整句读，"
+                        << "中间可能有缺失。发送者昵称/头像会尽量按群成员表补回来。"
+                        << "这是硬边界：被抄走的那部分字节在本条数据里根本不存在（只有'去哪抄'的指令），"
+                        << "所以不管怎么改算法都补不回来 —— 唯一的办法是提供 MsgDict 字典。";
+            }
+        }
+
+        if (noFragmentCount > 0)
+        {
+            // 一条都取不出来的情况，还要再分一层：决定"还有没有别的路可走"的是霍夫曼码表放在哪。
+            warning << "剩下 " << noFragmentCount << " 条一个字节都取不出来，原因是字面量被霍夫曼编码了。";
+            const size_t inBlock = GetHuffmanInBlockZstdMsgCount();
+            const size_t inDict = GetHuffmanInDictZstdMsgCount();
+            if (inBlock > 0)
+            {
+                warning << "其中 " << inBlock << " 条的码表就写在数据块里 —— 这条路上还有救，"
+                        << "只要在程序里自己实现一遍霍夫曼解码就能把内容读出来（同一条消息也可能两种都有）。";
+            }
+            if (inDict > 0)
+            {
+                warning << "另有 " << inDict << " 条的码表存在微信字典里，没有字典就彻底没办法。";
+            }
+        }
+
+        warning << "把解密后的 MsgDict 放到 res/zstd/ 目录下（或用环境变量 WECHAT_ZSTD_DICT 指向该文件），再导出一次就能完整解开。";
+        m_logger->write(warning.str());
+    }
+
     std::ostringstream stream;
     
     int minutes = seconds / 60;
@@ -848,9 +966,12 @@ int Exporter::exportSession(const Friend& user, const MessageParser& msgParser, 
     {
         std::string portraitPath = combinePath(sessionBasePath, "Portrait");
         makeDirectory(portraitPath);
-        // std::string defaultPortrait = combinePath(portraitPath, "DefaultAvatar.png");
-        // copyFile(combinePath(m_workDir, "res", "DefaultAvatar.png"), defaultPortrait, true);
-        
+
+        // 顺手把默认头像拷进输出目录：群聊里"发送者认不出来"的消息会用它兜底，
+        // 让头像字段始终指向一个真实存在的文件。
+        copyFile(combinePath(m_workDir, "res", "DefaultAvatar.png"),
+                 combinePath(portraitPath, "DefaultAvatar.png"), false);
+
         makeDirectory(combinePath(sessionBasePath, "Emoji"));
     }
 

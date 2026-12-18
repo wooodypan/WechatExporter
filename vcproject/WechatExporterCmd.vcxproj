@@ -158,7 +158,7 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>Shell32.lib;Ws2_32.lib;Wldap32.lib;Crypt32.lib;Rpcrt4.lib;libprotobuf.lib;libcrypto.lib;charset.lib;iconv.lib;zlib.lib;lzma.lib;libssl.lib;libcurl.lib;libxml2.lib;sqlite3.lib;jsoncpp.lib;libamr.lib;SKP_Silk_FIX.lib;libmp3lame.lib;libplist-2.0.lib;libimobiledevice-1.0.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>Shell32.lib;Ws2_32.lib;Wldap32.lib;Crypt32.lib;Rpcrt4.lib;libprotobuf.lib;libcrypto.lib;charset.lib;iconv.lib;zlib.lib;lzma.lib;libssl.lib;libcurl.lib;libxml2.lib;sqlite3.lib;jsoncpp.lib;libamr.lib;SKP_Silk_FIX.lib;libmp3lame.lib;libplist-2.0.lib;libimobiledevice-1.0.lib;zstd.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <DelayLoadDLLs>libcrypto-1_1-x64.dll;libssl-1_1-x64.dll;libimobiledevice-1.0.dll;libplist-2.0.dll;libmp3lame.dll;iconv-2.dll;lzma.dll</DelayLoadDLLs>
     </Link>
     <PostBuildEvent>
@@ -200,7 +200,7 @@ xcopy "$(ProjectDir)..\releases\windows-libs\x64\rel\bin\*.dll"  "$(OutDir)Dlls\
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>Ws2_32.lib;Crypt32.lib;Rpcrt4.lib;libprotobufd.lib;libcrypto.lib;charset.lib;iconv.lib;lzmad.lib;zlibd.lib;libssl.lib;libcurl-d.lib;libxml2.lib;sqlite3.lib;jsoncpp.lib;libamr.lib;SKP_Silk_FIX.lib;libmp3lame.lib;libplist-2.0.lib;libimobiledevice-1.0.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>Ws2_32.lib;Crypt32.lib;Rpcrt4.lib;libprotobufd.lib;libcrypto.lib;charset.lib;iconv.lib;lzmad.lib;zlibd.lib;libssl.lib;libcurl-d.lib;libxml2.lib;sqlite3.lib;jsoncpp.lib;libamr.lib;SKP_Silk_FIX.lib;libmp3lame.lib;libplist-2.0.lib;libimobiledevice-1.0.lib;zstd.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <DelayLoadDLLs>libcrypto-1_1-x64.dll;libssl-1_1-x64.dll;libimobiledevice-1.0.dll;libplist-2.0.dll;libmp3lame.dll;iconv-2.dll;lzmad.dll</DelayLoadDLLs>
     </Link>
     <PostBuildEvent>

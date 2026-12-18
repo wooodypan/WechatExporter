@@ -361,4 +361,49 @@ protected:
 #endif
 };
 
+// 把群聊消息 content 开头的"发送者前缀"拆出来，内容形如：
+//     wxid_xxx:\n消息正文          （少数数据用 Windows 换行 ":\r\n"）
+// 拆成功：senderId 填上发送者 wxid，content 原地改成正文，返回 true。
+// 拆不出来：content 一个字都不动，返回 false —— 调用方据此走"发送者未知"的兜底逻辑
+// （最常见的拆不出来就是：消息体被 zstd 字典压缩过、本机又没有微信那份字典）。
+// 之所以还要对前缀做个体检（不许为空、不许超过 64 字符、不许含空格和冒号），
+// 是怕把正文里恰好出现的 "xxx:" 误当成发送者。
+inline bool splitChatroomSender(std::string& content, std::string& senderId)
+{
+    if (content.empty())
+    {
+        return false;
+    }
+
+    std::string::size_type colon = content.find(":\n");
+    std::string::size_type bodyPos = std::string::npos;
+    if (colon != std::string::npos)
+    {
+        bodyPos = colon + 2;
+    }
+    else
+    {
+        colon = content.find(":\r\n");
+        if (colon != std::string::npos)
+        {
+            bodyPos = colon + 3;
+        }
+    }
+
+    if (colon == std::string::npos || colon == 0 || bodyPos > content.size())
+    {
+        return false;
+    }
+
+    const std::string candidate = content.substr(0, colon);
+    if (candidate.size() > 64 || candidate.find_first_of(" \t\r\n:") != std::string::npos)
+    {
+        return false;
+    }
+
+    senderId = candidate;
+    content = content.substr(bodyPos);
+    return true;
+}
+
 #endif /* MessageParser_h */

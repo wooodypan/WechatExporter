@@ -614,6 +614,7 @@
 					"-ljsoncpp",
 					"-lSKP_SILK_SDK",
 					"-lopencore-amrnb",
+					"-lzstd",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = org.wakin.WechatExporter;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -668,6 +669,7 @@
 					"-ljsoncpp",
 					"-lSKP_SILK_SDK",
 					"-lopencore-amrnb",
+					"-lzstd",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = org.wakin.WechatExporter;
 				PRODUCT_NAME = "$(TARGET_NAME)";
