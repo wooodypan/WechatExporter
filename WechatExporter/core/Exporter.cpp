@@ -279,6 +279,20 @@ Json::Value buildJsonMessage(const Friend& user, const Session& session, const W
     std::string fileName = getFileNameFromPath(path);
 
     item["type"] = msg.type;
+    // type=49 只是"APPMSG 大类"，真正的子类型在 XML 的 <appmsg><type> 里：
+    // 2000 转账 / 2001 红包 / 2003 红包封面 / 5 链接 / 6 文件 / 57 引用 ...
+    // MessageParser 会把它写进 %%APPTYPE%%（数字）和 %%APPTYPENAME%%（可读名字）。
+    // 非 49 消息没有这两个值，字段就不出现，不改变原有 JSON 结构。
+    std::string appType = getTemplateValue(textTvs, "%%APPTYPE%%");
+    if (!appType.empty())
+    {
+        item["app_type"] = std::atoi(appType.c_str());
+        std::string appTypeName = getTemplateValue(textTvs, "%%APPTYPENAME%%");
+        if (!appTypeName.empty())
+        {
+            item["app_type_name"] = appTypeName;
+        }
+    }
     //你撤回了一条消息10000,撤回消息是notice type10002，没下载的图片是thumb，语音是audio, 图片type是3,视频是43
 //    item["template_name"] = primaryAsset == NULL ? "" : primaryAsset->getName();
     item["is_send"] = msg.des == 0;
