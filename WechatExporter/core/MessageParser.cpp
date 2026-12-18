@@ -45,6 +45,52 @@ static std::vector<std::string> collectKnownSenderIds(const Session& session, co
     return ids;
 }
 
+// 取本地化文案。getLocaleString 找不到键时返回键本身 —— 对 "[Red Packet]" 这种
+// 方括号键来说，键本身正好就是可读的英文，所以直接用，不再额外判空。
+static std::string localizedName(const ResManager& resManager, const char* key)
+{
+    return resManager.getLocaleString(key);
+}
+
+// 把 <appmsg><type> 翻译成可读名字。没有对应文案的返回空串，
+// 导出层看到空串就不会写 app_type_name 字段。
+std::string MessageParser::getAppMsgTypeName(int appMsgType) const
+{
+    const char* key = NULL;
+    switch (appMsgType)
+    {
+        case APPMSGTYPE_IMG:                key = "[Photo]"; break;
+        case APPMSGTYPE_AUDIO:              key = "[Audio]"; break;
+        case APPMSGTYPE_VIDEO:              key = "[Video]"; break;
+        case APPMSGTYPE_URL:                key = "[Link]"; break;
+        case APPMSGTYPE_ATTACH:             key = "[File]"; break;
+        case APPMSGTYPE_EMOJI:              key = "[Emoji]"; break;
+        case APPMSGTYPE_REALTIME_LOCATION:  key = "[Location]"; break;
+        case APPMSGTYPE_FWD_MSG:            key = "[Chat History]"; break;
+        case APPMSGTYPE_NOTE:               key = "[Note]"; break;
+        case APPMSGTYPE_MINI_PROGRAM:
+        case APPMSGTYPE_MINI_PROGRAM_2:     key = "[Mini Program]"; break;
+        case APPMSGTYPE_CHANNEL_CARD:
+        case APPMSGTYPE_CHANNELS:           key = "[Channel Card]"; break;
+        case APPMSGTYPE_ROLL_CALL:          key = "[Roll Call]"; break;
+        case APPMSGTYPE_REFER:              key = "[Quote]"; break;
+        case APPMSGTYPE_PAT:                key = "[Mention]"; break;
+        case APPMSGTYPE_CHANNEL_LIVE:       key = "[Channel Live]"; break;
+        case APPMSGTYPE_GAME_CARD:          key = "[Mini Program]"; break;
+        case APPMSGTYPE_MUSIC:
+        case APPMSGTYPE_MUSIC_2:            key = "[Music]"; break;
+        case APPMSGTYPE_LIVE_PRODUCT:       key = "[Live Product]"; break;
+        case APPMSGTYPE_BACKGROUND_SOUND:   key = "[Background Sound]"; break;
+        case APPMSGTYPE_VOIP_END:           key = "[Call]"; break;
+        case APPMSGTYPE_TRANSFERS:          key = "[Transfer]"; break;
+        case APPMSGTYPE_RED_ENVELOPES:      key = "[Red Packet]"; break;
+        case APPMSGTYPE_RED_PACKET_COVER:   key = "[Red Packet Cover]"; break;
+        case APPMSGTYPE_READER_TYPE:        key = "[Reader]"; break;
+        default:                            return std::string();
+    }
+    return localizedName(m_resManager, key);
+}
+
 MessageParser::MessageParser(const ITunesDb& iTunesDb, const ITunesDb& iTunesDbShare, TaskManager& taskManager, Friends& friends, Friend myself, const ExportOption& options, const std::string& resPath, const std::string& outputPath, const ResManager& resManager) : m_iTunesDb(iTunesDb), m_iTunesDbShare(iTunesDbShare), m_resManager(resManager), m_taskManager(taskManager), m_friends(friends), m_myself(myself), m_options(options), m_resPath(resPath), m_outputPath(outputPath)
 {
     m_userBase = "Documents/" + m_myself.getHash();
@@ -602,6 +648,10 @@ bool MessageParser::parseAppMsg(const WXMSG& msg, const Session& session, std::s
     writeFile(combinePath(m_outputPath, "../dbg", "msg" + std::to_string(msg.type) + "_app_" + appMsgTypeStr + ".txt"), msg.content);
 #endif
     appMsg.appMsgType = std::atoi(appMsgTypeStr.c_str());
+    // 把子类型透出去：JSON 导出会多两个字段 app_type / app_type_name，
+    // 调用方不用再自己去 XML 里找 <type>。外层 msg.type 仍然是 49。
+    tv["%%APPTYPE%%"] = std::to_string(appMsg.appMsgType);
+    tv["%%APPTYPENAME%%"] = getAppMsgTypeName(appMsg.appMsgType);
     xmlParser.parseAttributeValue("/msg/appmsg", "appid", appMsg.appId);
     if (!appMsg.appId.empty())
     {
@@ -686,6 +736,9 @@ bool MessageParser::parseAppMsg(const WXMSG& msg, const Session& session, std::s
             break;
         case APPMSGTYPE_RED_ENVELOPES: // 2001
             res = parseAppMsgRedPacket(appMsg, xmlParser, session, tv);
+            break;
+        case APPMSGTYPE_RED_PACKET_COVER: // 2003
+            res = parseAppMsgRedPacketCover(appMsg, xmlParser, session, tv);
             break;
         case APPMSGTYPE_READER_TYPE: // 100001
             res = parseAppMsgReaderType(appMsg, xmlParser, session, tv);
@@ -1161,7 +1214,8 @@ bool MessageParser::parseAppMsgTransfer(const WXAPPMSG& appMsg, const XmlParser&
             {
                 // Pay to
                 std::string displayName = getMemberDisplayName(transferNode["receiver_username"], session);
-                paySubTypeDesc = formatString(paySubTypeDesc, displayName.c_str());
+                // 群转账偶尔不带 receiver_username，这时拼出来是"向转账"，不如只留金额
+                paySubTypeDesc = displayName.empty() ? "" : formatString(paySubTypeDesc, displayName.c_str());
             }
             else if (paySubType == "3" || paySubType == "4" || paySubType == "5")
             {
@@ -1169,7 +1223,7 @@ bool MessageParser::parseAppMsgTransfer(const WXAPPMSG& appMsg, const XmlParser&
                 // 5 Accepted and waiting for ...
                 // From
                 std::string displayName = getMemberDisplayName(transferNode["payer_username"], session);
-                paySubTypeDesc = formatString(paySubTypeDesc, displayName.c_str());
+                paySubTypeDesc = displayName.empty() ? "" : formatString(paySubTypeDesc, displayName.c_str());
             }
         }
     }
@@ -1191,7 +1245,59 @@ bool MessageParser::parseAppMsgTransfer(const WXAPPMSG& appMsg, const XmlParser&
 
 bool MessageParser::parseAppMsgRedPacket(const WXAPPMSG& appMsg, const XmlParser& xmlParser, const Session& session, TemplateValues& tv) const
 {
-    tv["%%MESSAGE%%"] = m_resManager.getLocaleString("[Red Packet]");
+    // 旧实现只写死一句 "[Red Packet]"，连"谁发的、什么祝福语、是不是公益红包"都丢了。
+    // 红包金额不在 XML 里（要点开领取才知道），所以这里只拼读得到的线索，不编金额。
+    std::map<std::string, std::string> nodes = { {"title", ""}, {"des", ""} };
+    xmlParser.parseNodesValue("/msg/appmsg/*", nodes);
+
+    std::map<std::string, std::string> pay = { {"corpname", ""}, {"sendertitle", ""}, {"receivertitle", ""} };
+    xmlParser.parseNodesValue("/msg/appmsg/wcpayinfo/*", pay);
+
+    // <des> 才是"我给你发了一个红包，赶紧去拆!"这类正文；<title> 只是"微信红包"。
+    std::string body = nodes["des"].empty() ? nodes["title"] : nodes["des"];
+    std::string text = localizedName(m_resManager, "[Red Packet]");
+    if (!body.empty())
+    {
+        if (!text.empty())
+        {
+            text += " ";
+        }
+        text += body;
+    }
+    // corpname 只有公益/企业红包才有（实测如"腾讯公益"），普通红包为空。
+    if (!pay["corpname"].empty())
+    {
+        text += " (" + pay["corpname"] + ")";
+    }
+
+    tv["%%MESSAGE%%"] = text;
+    tv.setName("msg");
+    return true;
+}
+
+bool MessageParser::parseAppMsgRedPacketCover(const WXAPPMSG& appMsg, const XmlParser& xmlParser, const Session& session, TemplateValues& tv) const
+{
+    // 2003 是"送你一个红包封面"：<title> 是封面名，<des> 是固定的一句"送你一个红包封面"。
+    // 以前走 default，会按"标题+链接"当成普通分享卡片导出。
+    std::map<std::string, std::string> nodes = { {"title", ""}, {"des", ""}, {"url", ""} };
+    xmlParser.parseNodesValue("/msg/appmsg/*", nodes);
+
+    std::string text = localizedName(m_resManager, "[Red Packet Cover]");
+    if (!nodes["title"].empty())
+    {
+        if (!text.empty())
+        {
+            text += " ";
+        }
+        text += nodes["title"];
+    }
+    if (!nodes["des"].empty() && nodes["des"] != nodes["title"])
+    {
+        text += " - " + nodes["des"];
+    }
+
+    tv["%%MESSAGE%%"] = text;
+    tv.setName("msg");
     return true;
 }
 

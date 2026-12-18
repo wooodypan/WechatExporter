@@ -196,11 +196,9 @@ public:
     
     static const int MSGTYPE_IMCARD = 66;
     
-    // Transfer          = 2000, // 转账
-    //   RedEnvelope       = 2001, // 红包
-    //   MiniProgram       = 2002, // 小程序
-    //   GroupInvite       = 2003, // 群邀请
-    //  File              = 2004, // 文件消息
+    // 下面这些是 type=49（APPMSG）内部的 <appmsg><type>，不是外层消息 type。
+    //   2000 转账 / 2001 红包 / 2003 红包封面
+    //   2002 是"群邀请"（实测没出现在这个库里，遇到会走 default）
     
     static const int MSGTYPE_SYSNOTICE = 9999;
     static const int MSGTYPE_SYS = 10000;
@@ -222,12 +220,23 @@ public:
     static const int APPMSGTYPE_REALTIME_LOCATION = 17;
     static const int APPMSGTYPE_FWD_MSG = 19;
     static const int APPMSGTYPE_NOTE = 24;
+    static const int APPMSGTYPE_MINI_PROGRAM = 33;      // 小程序（老的分享卡片形态）
+    static const int APPMSGTYPE_MINI_PROGRAM_2 = 36;    // 小程序（另一形态，字段与 33 相同）
     static const int APPMSGTYPE_CHANNEL_CARD = 50;
     static const int APPMSGTYPE_CHANNELS = 51;
+    static const int APPMSGTYPE_ROLL_CALL = 53;         // 群接龙，正文整段在 <title> 里
     static const int APPMSGTYPE_REFER = 57;
     static const int APPMSGTYPE_PAT = 62;
+    static const int APPMSGTYPE_CHANNEL_LIVE = 63;      // 视频号直播
+    static const int APPMSGTYPE_GAME_CARD = 68;         // 微信游戏 / 搜一搜卡片
+    static const int APPMSGTYPE_MUSIC = 76;             // QQ 音乐
+    static const int APPMSGTYPE_LIVE_PRODUCT = 82;      // 视频号直播商品
+    static const int APPMSGTYPE_MUSIC_2 = 92;           // QQ 音乐（另一形态）
+    static const int APPMSGTYPE_BACKGROUND_SOUND = 996; // 视频号"背景声音"
+    static const int APPMSGTYPE_VOIP_END = 107;         // 通话结束
     static const int APPMSGTYPE_TRANSFERS = 2000;
     static const int APPMSGTYPE_RED_ENVELOPES = 2001;
+    static const int APPMSGTYPE_RED_PACKET_COVER = 2003; // 红包封面
     static const int APPMSGTYPE_READER_TYPE = 100001;
     
     static const int FWDMSG_DATATYPE_TEXT = 1;
@@ -297,6 +306,10 @@ protected:
     bool parseAppMsgRefer(const WXAPPMSG& appMsg, const XmlParser& xmlParser, const Session& session, TemplateValues& tv) const;
     bool parseAppMsgTransfer(const WXAPPMSG& appMsg, const XmlParser& xmlParser, const Session& session, TemplateValues& tv) const;
     bool parseAppMsgRedPacket(const WXAPPMSG& appMsg, const XmlParser& xmlParser, const Session& session, TemplateValues& tv) const;
+    // 2003 红包封面：以前落到 default，标题/描述被当成普通分享卡片。
+    bool parseAppMsgRedPacketCover(const WXAPPMSG& appMsg, const XmlParser& xmlParser, const Session& session, TemplateValues& tv) const;
+    // 把 <appmsg><type> 翻成可读名字，写进 %%APPTYPENAME%% 供导出层直接用。
+    std::string getAppMsgTypeName(int appMsgType) const;
     bool parseAppMsgPat(const WXAPPMSG& appMsg, const XmlParser& xmlParser, const Session& session, TemplateValues& tv) const;
     bool parseAppMsgReaderType(const WXAPPMSG& appMsg, const XmlParser& xmlParser, const Session& session, TemplateValues& tv) const;
     bool parseAppMsgNote(const WXAPPMSG& appMsg, const XmlParser& xmlParser, const Session& session, TemplateValues& tv) const;
